@@ -21,7 +21,7 @@ from app.services.jev_triage import (
     build_verify_questions,
     trivial_check_questions,
 )
-from app.services.limits import review_semaphore
+from app.services.limits import review_slot
 from app.services.llm_client import LLMClient
 from app.services.sse_manager import sse_manager
 from app.services.task_manager import (
@@ -89,7 +89,7 @@ class AgentOrchestrator:
     ):
         try:
             if mode == "full":
-                async with review_semaphore():
+                async with review_slot(pr_number):
                     await self._run_full(task_id, owner, repo, pr_number, head_sha)
             elif mode == "verify":
                 await self._run_jev_verify(task_id, owner, repo, pr_number, head_sha)
@@ -591,6 +591,7 @@ class AgentOrchestrator:
             logger.warning("autopilot fix refused pr=%s: %s", pr_number, reason)
             return False
         asyncio.create_task(monitor_agent(result["agent_id"], bot.channel, task_id))
+        logger.info("autopilot fix launched PR #%s agent=%s monitor started", pr_number, result.get("agent_id"))
         return True
 
     async def _notify_discord(self, task_id, owner, repo, pr_number, diagnosis, triage, composer, head_sha=""):

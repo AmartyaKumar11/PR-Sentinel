@@ -21,4 +21,20 @@ async def health():
         "last_webhook_at": stats["last_webhook_at"],
         "llm_provider": settings.LLM_MODEL,
         "cache_size_kb": stats["cache_size_kb"],
+        # Effective config of the running process. Booleans and numbers only, never secrets.
+        "autopilot": {
+            "analyze": settings.AUTOPILOT_ANALYZE,
+            "approve_fix": settings.AUTOPILOT_APPROVE_FIX,
+            "max_concurrent_reviews": settings.MAX_CONCURRENT_REVIEWS,
+        },
+        "discord_ready": _discord_ready(),
     }
+
+
+def _discord_ready() -> bool:
+    try:
+        from app.discord.bot import bot
+
+        return bool(bot.is_ready() and bot.channel is not None)
+    except Exception:
+        return False

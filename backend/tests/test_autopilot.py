@@ -533,3 +533,23 @@ async def test_discord_not_ready_defers_fix_then_retry_launches_once(monkeypatch
     assert await orch._autopilot_fix("t1", "o", "r", 7, "s1", triage)
     assert await orch._autopilot_fix("t1", "o", "r", 7, "s1", triage)
     assert fix_env == ["t1"]
+
+
+async def test_health_reports_effective_autopilot_config(monkeypatch):
+    monkeypatch.setattr(settings, "AUTOPILOT_ANALYZE", True)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        data = (await client.get("/api/health")).json()
+    assert data["autopilot"] == {"analyze": True, "approve_fix": False, "max_concurrent_reviews": 2}
+    assert data["discord_ready"] is False
+    assert SECRET not in json.dumps(data)
+
+
+async def test_review_slot_logs_running_count(caplog):
+    from app.services.limits import review_slot
+
+    with caplog.at_level(logging.INFO):
+        async with review_slot(5):
+            pass
+    assert "review start PR #5 running=1" in caplog.text
+    assert "review end PR #5 running=0" in caplog.text
