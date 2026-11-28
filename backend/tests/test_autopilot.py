@@ -407,6 +407,7 @@ def fix_env(monkeypatch):
     monkeypatch.setattr(views, "start_fix", start_fix)
     monkeypatch.setattr(views, "monitor_agent", monitor)
     monkeypatch.setattr(bot, "channel", object())
+    monkeypatch.setattr(bot, "is_ready", lambda: True)
     monkeypatch.setattr(GitHubClient, "get_pr_info", info)
     monkeypatch.setattr(settings, "CURSOR_API_KEY", "")
     return launched
@@ -498,3 +499,37 @@ def test_flag_defaults_are_off():
     assert cfg.AUTOPILOT_APPROVE_FIX is False
     assert cfg.MAX_CONCURRENT_REVIEWS == 2
     assert cfg.ALLOW_INSECURE_DEV is False
+
+
+async def test_discord_not_ready_defers_fix_then_retry_launches_once(monkeypatch, fix_env, caplog):
+    from app.agent.orchestrator import AgentOrchestrator
+    from app.discord.bot import bot
+    from app.services.task_manager import create_task
+
+    monkeypatch.setattr(settings, "AUTOPILOT_APPROVE_FIX", True)
+    db = await get_db()
+    await create_task(db, "t1", "o/r", 7, "s1", "HIGH", "dispatch", {}, {}, "md", "p")
+    orch = AgentOrchestrator()
+    triage = {"action": "dispatch"}
+
+    for not_ready in ({"channel": None, "ready": True}, {"channel": object(), "ready": False}):
+        monkeypatch.setattr(bot, "channel", not_ready["channel"])
+        monkeypatch.setattr(bot, "is_ready", lambda r=not_ready["ready"]: r)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert await orch._autopilot_fix("t1", "o", "r", 7, "s1", triage)
+        assert fix_env == []
+        assert sum("PR #7" in m and "not ready" in m for m in caplog.messages) == 1
+        claims = await (await db.execute("SELECT COUNT(*) FROM auto_fixes")).fetchone()
+        assert claims[0] == 0
+        task = await (await db.execute("SELECT status FROM tasks WHERE id='t1'")).fetchone()
+        assert task["status"] == "pending"
+        note = await (await db.execute(
+            "SELECT content FROM trace_steps WHERE task_id='t1' ORDER BY id DESC LIMIT 1")).fetchone()
+        assert "manual approval" in note["content"]
+
+    monkeypatch.setattr(bot, "channel", object())
+    monkeypatch.setattr(bot, "is_ready", lambda: True)
+    assert await orch._autopilot_fix("t1", "o", "r", 7, "s1", triage)
+    assert await orch._autopilot_fix("t1", "o", "r", 7, "s1", triage)
+    assert fix_env == ["t1"]

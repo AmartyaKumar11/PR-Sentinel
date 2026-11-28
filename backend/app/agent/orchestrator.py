@@ -557,7 +557,28 @@ class AgentOrchestrator:
         if not await claim_auto_fix(db, full, pr_number, head_sha):
             logger.info("skip PR #%s: automatic fix already started for %s", pr_number, head_sha[:7])
             return True
+        from app.discord.bot import bot
         from app.discord.views import monitor_agent, start_fix
+
+        # Nothing would poll or quality-gate an unmonitored run. Wait for a manual approval.
+        if bot.channel is None or not bot.is_ready():
+            await release_auto_fix(db, full, pr_number, head_sha)
+            logger.warning(
+                "autopilot fix deferred for PR #%s: Discord bot/channel not ready, waiting for manual approval",
+                pr_number,
+            )
+            try:
+                await save_trace_step(
+                    db,
+                    task_id,
+                    0,
+                    "dispatch",
+                    "observation",
+                    "Autopilot fix not started: Discord is not ready. Waiting for manual approval.",
+                )
+            except Exception:
+                logger.warning("could not record autopilot deferral", exc_info=True)
+            return True
 
         try:
             result, reason = await start_fix(task_id)
@@ -569,12 +590,7 @@ class AgentOrchestrator:
             await release_auto_fix(db, full, pr_number, head_sha)
             logger.warning("autopilot fix refused pr=%s: %s", pr_number, reason)
             return False
-        from app.discord.bot import bot
-
-        if bot.channel is None:
-            logger.warning("autopilot fix running for PR #%s but Discord channel is not ready; not monitored", pr_number)
-        else:
-            asyncio.create_task(monitor_agent(result["agent_id"], bot.channel, task_id))
+        asyncio.create_task(monitor_agent(result["agent_id"], bot.channel, task_id))
         return True
 
     async def _notify_discord(self, task_id, owner, repo, pr_number, diagnosis, triage, composer, head_sha=""):
