@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
-from app.config import settings
+from app.config import settings, validate_startup
 from app.database import close_db, get_db
 from app.routes import health, reviews, stream, tasks, webhook
 
@@ -15,6 +15,7 @@ logging.basicConfig(level=settings.LOG_LEVEL.upper())
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    validate_startup()
     await get_db()
     bot_task = None
     token = settings.DISCORD_BOT_TOKEN

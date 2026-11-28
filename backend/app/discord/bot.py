@@ -54,6 +54,9 @@ class SentinelBot(commands.Bot):
         if self.channel is None:
             return
         embed = build_pr_notice_embed(meta)
+        if meta.get("auto_started"):
+            await self.channel.send(embed=embed)
+            return
         view = AnalyzeView(meta["id"])
         await self.channel.send(embed=embed, view=view)
 

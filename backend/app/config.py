@@ -46,6 +46,15 @@ class Settings(BaseSettings):
     TREEFLEET_TOKEN_FILE: str = "/var/lib/treefleet/ui.token"
     TREEFLEET_UI_TOKEN: str = ""
 
+    # Autopilot for TreeFleet-origin PRs only. Both default OFF.
+    AUTOPILOT_ANALYZE: bool = False
+    AUTOPILOT_APPROVE_FIX: bool = False
+    # Global cap on concurrent full analyses. Assumes ONE uvicorn worker: the
+    # semaphore and the merge locks are in-process.
+    MAX_CONCURRENT_REVIEWS: int = 2
+    # Local runs only: skip the startup checks on the webhook secret and token.
+    ALLOW_INSECURE_DEV: bool = False
+
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
@@ -53,6 +62,27 @@ class Settings(BaseSettings):
     @property
     def typesafe_api_key(self) -> str:
         return self.TYPESAFE_API_KEY or self.JEV_API_KEY
+
+
+DEFAULT_WEBHOOK_SECRET = "dev_secret_change_in_prod"
+_TOKEN_PREFIXES = ("ghp_", "github_pat_", "gho_")
+
+
+def validate_startup(cfg: "Settings | None" = None) -> None:
+    """Refuse to start with a forgeable webhook or an unusable GitHub token."""
+    cfg = cfg or settings
+    if cfg.ALLOW_INSECURE_DEV:
+        return
+    problems = []
+    secret = (cfg.GITHUB_WEBHOOK_SECRET or "").strip()
+    if not secret or secret == DEFAULT_WEBHOOK_SECRET:
+        problems.append("GITHUB_WEBHOOK_SECRET is empty or the default dev value")
+    if not (cfg.GITHUB_TOKEN or "").startswith(_TOKEN_PREFIXES):
+        problems.append("GITHUB_TOKEN must start with ghp_, github_pat_ or gho_")
+    if problems:
+        raise RuntimeError(
+            "Refusing to start: " + "; ".join(problems) + ". Set ALLOW_INSECURE_DEV=true for local runs only."
+        )
 
 
 settings = Settings()

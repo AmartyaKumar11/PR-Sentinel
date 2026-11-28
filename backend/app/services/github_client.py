@@ -11,6 +11,13 @@ import httpx
 
 from app.config import settings
 from app.services.graph_builder import is_supported_source
+from app.services.origin import (
+    has_acceptance_section,
+    is_treefleet_pr,
+    pseudo_issue,
+    strip_noise,
+    with_marker,
+)
 
 
 class GitHubClient:
@@ -93,6 +100,10 @@ class GitHubClient:
 
     async def get_linked_issue(self, owner: str, repo: str, pr_number: int) -> dict | None:
         info = await self.get_pr_info(owner, repo, pr_number)
+        if is_treefleet_pr(info["branch"], info["body"]) or has_acceptance_section(info["body"]):
+            spec = pseudo_issue(info["body"])
+            if spec is not None:
+                return spec
         issue_num = _find_issue_number(info["body"], info["branch"])
         if issue_num is None:
             return None
@@ -200,7 +211,7 @@ class GitHubClient:
     async def post_comment(self, owner: str, repo: str, pr_number: int, body: str) -> dict:
         r = await self._client.post(
             f"/repos/{owner}/{repo}/issues/{pr_number}/comments",
-            json={"body": body},
+            json={"body": with_marker(body)},
         )
         r.raise_for_status()
         data = r.json()
@@ -209,7 +220,7 @@ class GitHubClient:
     async def create_issue(
         self, owner: str, repo: str, title: str, body: str, labels: list[str] | None = None
     ) -> dict:
-        payload: dict = {"title": title, "body": body}
+        payload: dict = {"title": title, "body": with_marker(body)}
         if labels:
             payload["labels"] = labels
         r = await self._client.post(f"/repos/{owner}/{repo}/issues", json=payload)
@@ -335,7 +346,7 @@ def _github_error(body: str) -> str:
 
 
 def _find_issue_number(body: str, branch: str) -> int | None:
-    m = re.search(r"#(\d+)", body or "")
+    m = re.search(r"#(\d+)", strip_noise(body))
     if m:
         return int(m.group(1))
     m = re.search(r"(?:feature|fix|issue)[/-](\d+)", branch or "")

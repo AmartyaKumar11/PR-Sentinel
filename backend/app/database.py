@@ -1,3 +1,5 @@
+import asyncio
+
 import aiosqlite
 
 from app.config import settings
@@ -76,6 +78,25 @@ CREATE TABLE IF NOT EXISTS cache (
     expires_at      TEXT
 );
 
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    delivery_id  TEXT PRIMARY KEY,
+    received_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS verify_runs (
+    repo      TEXT NOT NULL,
+    pr_number INTEGER NOT NULL,
+    head_sha  TEXT NOT NULL,
+    PRIMARY KEY (repo, pr_number, head_sha)
+);
+
+CREATE TABLE IF NOT EXISTS auto_fixes (
+    repo      TEXT NOT NULL,
+    pr_number INTEGER NOT NULL,
+    head_sha  TEXT NOT NULL,
+    PRIMARY KEY (repo, pr_number, head_sha)
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_repo_pr ON tasks(repo, pr_number);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_repo_pending ON tasks(repo, status)
@@ -100,15 +121,30 @@ CREATE TABLE IF NOT EXISTS repo_context (
 
 async def get_db() -> aiosqlite.Connection:
     global _db
-    if _db is None:
-        _db = await aiosqlite.connect(settings.DATABASE_PATH)
-        _db.row_factory = aiosqlite.Row
-        # WAL needs a real file; :memory: stays in rollback journal mode.
-        if settings.DATABASE_PATH != ":memory:":
-            await _db.execute("PRAGMA journal_mode=WAL")
-        await _db.execute("PRAGMA foreign_keys=ON")
-        await _init_schema(_db)
+    if _db is not None:
+        return _db
+    async with _init_lock():
+        if _db is None:
+            conn = await aiosqlite.connect(settings.DATABASE_PATH)
+            conn.row_factory = aiosqlite.Row
+            # WAL needs a real file; :memory: stays in rollback journal mode.
+            if settings.DATABASE_PATH != ":memory:":
+                await conn.execute("PRAGMA journal_mode=WAL")
+            await conn.execute("PRAGMA foreign_keys=ON")
+            await _init_schema(conn)
+            _db = conn
     return _db
+
+
+_lock_state: dict = {}
+
+
+def _init_lock() -> asyncio.Lock:
+    """One init at a time, so concurrent first requests do not migrate twice."""
+    loop = asyncio.get_running_loop()
+    if _lock_state.get("loop") is not loop:
+        _lock_state.update(loop=loop, lock=asyncio.Lock())
+    return _lock_state["lock"]
 
 
 async def _init_schema(db: aiosqlite.Connection) -> None:
@@ -131,6 +167,15 @@ async def _migrate_columns(db: aiosqlite.Connection) -> None:
     ):
         if col not in existing:
             await db.execute(f"ALTER TABLE tasks ADD COLUMN {col} {decl}")
+    # One pending row per (repo, pr, sha). Drop older duplicates before the unique index.
+    await db.execute(
+        "DELETE FROM pending_analysis WHERE rowid NOT IN "
+        "(SELECT MAX(rowid) FROM pending_analysis GROUP BY repo, pr_number, head_sha)"
+    )
+    await db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_pending_repo_pr_sha "
+        "ON pending_analysis(repo, pr_number, head_sha)"
+    )
     cur = await db.execute("PRAGMA table_info(repo_context)")
     context_cols = {row[1] for row in await cur.fetchall()}
     for col, decl in (

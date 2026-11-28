@@ -21,6 +21,7 @@ from app.services.jev_triage import (
     build_verify_questions,
     trivial_check_questions,
 )
+from app.services.limits import review_semaphore
 from app.services.llm_client import LLMClient
 from app.services.sse_manager import sse_manager
 from app.services.task_manager import (
@@ -40,6 +41,9 @@ def _truncate(s: str, max_chars: int = 6000) -> str:
 def _reqs_from_issue(issue: dict | None) -> list[str]:
     if not issue:
         return []
+    acceptance = issue.get("acceptance")
+    if acceptance:
+        return [b.strip() for b in acceptance if len(b.strip()) > 3][:12]
     body = issue.get("body") or ""
     bullets = re.findall(r"^[\-\*]\s+(.+)$", body, re.MULTILINE)
     if bullets:
@@ -85,45 +89,52 @@ class AgentOrchestrator:
     ):
         try:
             if mode == "full":
-                diagnosis, context_block = await self._run_diagnose(
-                    task_id, owner, repo, pr_number, head_sha
-                )
-                if diagnosis.get("is_trivial"):
-                    triage = {
-                        "severity": "TRIVIAL",
-                        "action": "skip",
-                        "justification": "Trivial non-code PR",
-                        "suggested_fix_approach": "",
-                        "affected_files_priority": [],
-                        "intent_alignment": diagnosis.get("intent_alignment")
-                        or {"addressed": [], "missing": [], "scope_creep": []},
-                        "confidence_scores": {"is_trivial": 1.0},
-                    }
-                else:
-                    triage = await self._run_jev_triage(task_id, diagnosis)
-                await self._run_dispatch(
-                    task_id,
-                    owner,
-                    repo,
-                    pr_number,
-                    head_sha,
-                    diagnosis,
-                    triage,
-                    context_block,
-                )
+                async with review_semaphore():
+                    await self._run_full(task_id, owner, repo, pr_number, head_sha)
             elif mode == "verify":
                 await self._run_jev_verify(task_id, owner, repo, pr_number, head_sha)
         except Exception as e:
-            logger.exception("agent failed task=%s", task_id)
-            await self._emit_and_persist(
-                task_id,
-                {"step": 0, "phase": "diagnose", "type": "error", "content": str(e)},
-            )
-            db = await get_db()
-            try:
-                await update_task_status(db, task_id, "error")
-            except Exception:
-                pass
+            await self._fail(task_id, e)
+
+    async def _fail(self, task_id, e):
+        logger.error("agent failed task=%s", task_id, exc_info=e)
+        await self._emit_and_persist(
+            task_id,
+            {"step": 0, "phase": "diagnose", "type": "error", "content": str(e)},
+        )
+        db = await get_db()
+        try:
+            await update_task_status(db, task_id, "error")
+        except Exception:
+            pass
+
+    async def _run_full(self, task_id, owner, repo, pr_number, head_sha):
+        diagnosis, context_block = await self._run_diagnose(
+            task_id, owner, repo, pr_number, head_sha
+        )
+        if diagnosis.get("is_trivial"):
+            triage = {
+                "severity": "TRIVIAL",
+                "action": "skip",
+                "justification": "Trivial non-code PR",
+                "suggested_fix_approach": "",
+                "affected_files_priority": [],
+                "intent_alignment": diagnosis.get("intent_alignment")
+                or {"addressed": [], "missing": [], "scope_creep": []},
+                "confidence_scores": {"is_trivial": 1.0},
+            }
+        else:
+            triage = await self._run_jev_triage(task_id, diagnosis)
+        await self._run_dispatch(
+            task_id,
+            owner,
+            repo,
+            pr_number,
+            head_sha,
+            diagnosis,
+            triage,
+            context_block,
+        )
 
     async def _emit(self, task_id, step, phase, type_, content, **extra):
         event = {"step": step, "phase": phase, "type": type_, "content": content, **extra}
@@ -251,7 +262,7 @@ class AgentOrchestrator:
             "changed_identifiers": identifiers,
             "linked_issue": (
                 {
-                    "number": issue["number"],
+                    "number": issue.get("number"),
                     "title": issue.get("title", ""),
                     "body": issue.get("body", ""),
                     "requirements": reqs,
@@ -441,7 +452,9 @@ class AgentOrchestrator:
             task_id,
             {"step": 0, "phase": "dispatch", "type": "answer", "content": "Task dispatched."},
         )
-        await self._notify_discord(task_id, owner, repo, pr_number, diagnosis, triage, composer)
+        await self._notify_discord(
+            task_id, owner, repo, pr_number, diagnosis, triage, composer, head_sha
+        )
         try:
             from app.services.repo_context import spawn_refresh
 
@@ -518,7 +531,55 @@ class AgentOrchestrator:
         except Exception:
             logger.warning("discord verify notify failed", exc_info=True)
 
-    async def _notify_discord(self, task_id, owner, repo, pr_number, diagnosis, triage, composer):
+    async def _autopilot_fix(self, task_id, owner, repo, pr_number, head_sha, triage) -> bool:
+        """AUTOPILOT_APPROVE_FIX: same path as the Approve Fix button, TreeFleet PRs only.
+
+        Deterministic: no CURSOR_API_KEY and no Jev check involved. One launch per head SHA.
+        """
+        if not settings.AUTOPILOT_APPROVE_FIX or triage.get("action") == "skip":
+            return False
+        from app.services.github_client import GitHubClient
+        from app.services.origin import is_treefleet_pr
+        from app.services.task_manager import claim_auto_fix, release_auto_fix
+
+        github = GitHubClient()
+        try:
+            info = await github.get_pr_info(owner, repo, pr_number)
+        except Exception:
+            logger.warning("autopilot origin lookup failed pr=%s", pr_number, exc_info=True)
+            return False
+        finally:
+            await github.close()
+        if not is_treefleet_pr(info.get("branch"), info.get("body")):
+            return False
+        db = await get_db()
+        full = f"{owner}/{repo}"
+        if not await claim_auto_fix(db, full, pr_number, head_sha):
+            logger.info("skip PR #%s: automatic fix already started for %s", pr_number, head_sha[:7])
+            return True
+        from app.discord.views import monitor_agent, start_fix
+
+        try:
+            result, reason = await start_fix(task_id)
+        except Exception:
+            await release_auto_fix(db, full, pr_number, head_sha)
+            logger.warning("autopilot fix launch failed pr=%s", pr_number, exc_info=True)
+            return False
+        if result is None:
+            await release_auto_fix(db, full, pr_number, head_sha)
+            logger.warning("autopilot fix refused pr=%s: %s", pr_number, reason)
+            return False
+        from app.discord.bot import bot
+
+        if bot.channel is None:
+            logger.warning("autopilot fix running for PR #%s but Discord channel is not ready; not monitored", pr_number)
+        else:
+            asyncio.create_task(monitor_agent(result["agent_id"], bot.channel, task_id))
+        return True
+
+    async def _notify_discord(self, task_id, owner, repo, pr_number, diagnosis, triage, composer, head_sha=""):
+        if await self._autopilot_fix(task_id, owner, repo, pr_number, head_sha, triage):
+            return
         auto = False
         if settings.CURSOR_API_KEY:
             try:

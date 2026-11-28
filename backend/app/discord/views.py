@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import uuid
 
 import discord
 
@@ -15,7 +14,6 @@ from app.services.cursor_client import cursor, format_progress, launch_refusal, 
 from app.services.github_client import GitHubClient, is_merge_conflict
 from app.services.task_manager import (
     accept_task,
-    delete_pending,
     get_pending,
     get_task,
     update_task_status,
@@ -566,25 +564,38 @@ async def _override_click(interaction: discord.Interaction, entity_id: str) -> N
     await _run_button(interaction, lambda: _merge_pr(interaction, entity_id), "Merge", entity_id)
 
 
-async def _approve_fix(interaction: discord.Interaction, task_id: str) -> None:
+async def start_fix(task_id: str) -> tuple[dict | None, str | None]:
+    """The Approve Fix path: accept, launch, store agent id and fix_attempts=1.
+
+    Returns (result, None) on success or (None, reason) when the launch is refused.
+    """
     db = await get_db()
     task = await get_task(db, task_id)
     if not task:
-        await interaction.followup.send("Task not found.", ephemeral=True)
-        return
+        return None, "Task not found."
     await accept_task(db, task_id)
     result = await cursor.launch_on_pull(
         task["repo"], int(task["pr_number"]), task.get("composer_prompt") or ""
     )
     reason = launch_refusal(result)
     if reason is not None:
-        await interaction.followup.send(f"⚠️ Can't launch agent — {reason}", ephemeral=True)
-        return
+        return None, f"Can't launch agent — {reason}"
     await db.execute(
         "UPDATE tasks SET cursor_agent_id = ?, fix_attempts = ? WHERE id = ?",
         (result["agent_id"], 1, task_id),
     )
     await db.commit()
+    return result, None
+
+
+async def _approve_fix(interaction: discord.Interaction, task_id: str) -> None:
+    result, reason = await start_fix(task_id)
+    if result is None:
+        text = reason or "Failed."
+        await interaction.followup.send(
+            text if text == "Task not found." else f"⚠️ {text}", ephemeral=True
+        )
+        return
     text = (
         f"🚀 Cursor Cloud Agent launched!\n"
         f"**Agent ID:** `{result['agent_id']}`\n"
@@ -623,21 +634,12 @@ async def _analyze_pending(interaction: discord.Interaction, pending_id: str) ->
     if not pending:
         await interaction.followup.send("This PR is no longer waiting for analysis.", ephemeral=True)
         return
-    await delete_pending(db, pending_id)
-    await interaction.followup.send(f"🔍 Analyzing PR #{pending['pr_number']}...")
-    owner, repo = pending["repo"].split("/", 1)
-    from app.routes.webhook import _agent
+    from app.routes.webhook import start_analysis
 
-    asyncio.create_task(
-        _agent.run(
-            str(uuid.uuid4()),
-            owner,
-            repo,
-            int(pending["pr_number"]),
-            pending["head_sha"],
-            mode="full",
-        )
-    )
+    if not await start_analysis(pending_id):
+        await interaction.followup.send("This PR is no longer waiting for analysis.", ephemeral=True)
+        return
+    await interaction.followup.send(f"🔍 Analyzing PR #{pending['pr_number']}...")
 
 
 def conflict_prompt(branch: str) -> str:
@@ -720,7 +722,23 @@ async def monitor_conflict_resolution(agent_id: str, owner: str, repo: str, pr_n
     return
 
 
+_merge_locks: dict[str, asyncio.Lock] = {}
+
+
+def _merge_lock(owner: str, repo: str) -> asyncio.Lock:
+    """Per-repo. In-process, so this assumes a single uvicorn worker."""
+    return _merge_locks.setdefault(f"{owner}/{repo}".lower(), asyncio.Lock())
+
+
 async def merge_with_conflict_resolution(
+    owner: str, repo: str, pr_number: int, channel, merge_method: str = "squash"
+) -> dict:
+    """Serialize merges per repo, so the next one sees the updated base."""
+    async with _merge_lock(owner, repo):
+        return await _merge_with_conflict_resolution(owner, repo, pr_number, channel, merge_method)
+
+
+async def _merge_with_conflict_resolution(
     owner: str, repo: str, pr_number: int, channel, merge_method: str = "squash"
 ) -> dict:
     """Merge. A stale base is updated in place. A real conflict goes to the agent on the same branch."""

@@ -314,6 +314,32 @@ open http://localhost:5173
 
 ---
 
+## Run on EC2 with TreeFleet
+
+1. Copy `backend/.env.example` to `.env` at the repo root and fill it in. Required: `GITHUB_TOKEN`,
+   `GITHUB_WEBHOOK_SECRET` (not the dev default), `DEEPSEEK_API_KEY`, `TYPESAFE_API_KEY`, the
+   `DISCORD_*` values, `PR_SENTINEL_BACKEND=treefleet`, `TREEFLEET_BASE_URL` and
+   `TREEFLEET_TOKEN_FILE` or `TREEFLEET_UI_TOKEN`. Autopilot (both default off):
+   `AUTOPILOT_ANALYZE=true`, `AUTOPILOT_APPROVE_FIX=true`.
+2. `docker compose up -d --build` from the repo root. It uses host networking, so Sentinel reaches
+   TreeFleet on `127.0.0.1`. SQLite lives on the `sentinel_data` volume at `/data/sentinel.db`.
+   Run one worker only: the review limit (`MAX_CONCURRENT_REVIEWS`) and merge locks are in-process.
+3. Check `curl http://127.0.0.1:8000/api/health`. Sentinel refuses to start if the webhook secret
+   is empty or the dev default, or the token does not start with `ghp_`, `github_pat_` or `gho_`
+   (`ALLOW_INSECURE_DEV=true` skips this, local runs only).
+4. In the GitHub repo: Settings, Webhooks, Add webhook.
+   - Payload URL: `http://<ec2-host>:8000/api/webhook/github` (put TLS in front for anything real)
+   - Content type: `application/json`
+   - Secret: the value of `GITHUB_WEBHOOK_SECRET`
+   - Events: "Let me select individual events", then **Pull requests** only
+5. PAT scopes (fine-grained, on the repo): Contents read/write, Pull requests read/write,
+   Issues read/write, Checks read, Commit statuses read, Metadata read. A classic token needs `repo`.
+   Use the same token TreeFleet uses; Sentinel marks its comments with `<!-- pr-sentinel -->`.
+
+Merge stays a manual Discord tap.
+
+---
+
 ## File Map (What Goes Where)
 
 ```

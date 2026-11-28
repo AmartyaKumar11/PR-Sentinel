@@ -363,3 +363,88 @@ async def get_health_stats(db) -> dict:
         "last_webhook_at": last_webhook,
         "cache_size_kb": round(cache_bytes / 1024, 1),
     }
+
+
+async def save_pending_atomic(db, row: dict) -> tuple[str, bool]:
+    """Insert once per (repo, pr, sha). Returns (pending_id, created)."""
+    now = datetime.now(timezone.utc).isoformat()
+    cur = await db.execute(
+        """
+        INSERT INTO pending_analysis
+            (id, repo, pr_number, head_sha, title, body, author, files_json,
+             head_ref, base_ref, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(repo, pr_number, head_sha) DO NOTHING
+        """,
+        (
+            row["id"],
+            row["repo"],
+            row["pr_number"],
+            row["head_sha"],
+            row.get("title") or "",
+            row.get("body") or "",
+            row.get("author") or "",
+            json.dumps(row.get("files") or []),
+            row.get("head_ref") or "",
+            row.get("base_ref") or "",
+            row.get("created_at") or now,
+        ),
+    )
+    await db.commit()
+    if cur.rowcount == 1:
+        return row["id"], True
+    existing = await (
+        await db.execute(
+            "SELECT id FROM pending_analysis WHERE repo = ? AND pr_number = ? AND head_sha = ?",
+            (row["repo"], row["pr_number"], row["head_sha"]),
+        )
+    ).fetchone()
+    return (existing["id"] if existing else row["id"]), False
+
+
+async def claim_pending(db, pending_id: str) -> bool:
+    """Delete the pending row. True for exactly one caller."""
+    cur = await db.execute("DELETE FROM pending_analysis WHERE id = ?", (pending_id,))
+    await db.commit()
+    return cur.rowcount == 1
+
+
+async def _insert_once(db, sql: str, params: tuple) -> bool:
+    cur = await db.execute(sql, params)
+    await db.commit()
+    return cur.rowcount == 1
+
+
+async def record_delivery(db, delivery_id: str) -> bool:
+    """False when this X-GitHub-Delivery id was already seen."""
+    return await _insert_once(
+        db,
+        "INSERT OR IGNORE INTO webhook_deliveries (delivery_id, received_at) VALUES (?, ?)",
+        (delivery_id, datetime.now(timezone.utc).isoformat()),
+    )
+
+
+async def claim_verify(db, repo: str, pr_number: int, head_sha: str) -> bool:
+    """True once per head SHA. Keeps verify to one comment per push."""
+    return await _insert_once(
+        db,
+        "INSERT OR IGNORE INTO verify_runs (repo, pr_number, head_sha) VALUES (?, ?, ?)",
+        (repo, pr_number, head_sha),
+    )
+
+
+async def claim_auto_fix(db, repo: str, pr_number: int, head_sha: str) -> bool:
+    """True once per head SHA. At most one automatic fix launch."""
+    return await _insert_once(
+        db,
+        "INSERT OR IGNORE INTO auto_fixes (repo, pr_number, head_sha) VALUES (?, ?, ?)",
+        (repo, pr_number, head_sha),
+    )
+
+
+async def release_auto_fix(db, repo: str, pr_number: int, head_sha: str) -> None:
+    await db.execute(
+        "DELETE FROM auto_fixes WHERE repo = ? AND pr_number = ? AND head_sha = ?",
+        (repo, pr_number, head_sha),
+    )
+    await db.commit()

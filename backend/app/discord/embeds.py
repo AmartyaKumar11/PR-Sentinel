@@ -75,6 +75,8 @@ def build_pr_notice_embed(meta: dict) -> discord.Embed:
     title = meta.get("title") or "Pull request"
     body = (meta.get("body") or "").strip()
     description = title if not body else f"{title}\n\n{body[:300]}"
+    if meta.get("auto_started"):
+        description = f"🤖 Analysis auto-started (TreeFleet PR).\n\n{description}"
     embed = discord.Embed(
         title=f"New PR #{meta.get('pr_number')} — {meta.get('repo')}",
         description=description[:4000],

@@ -3,6 +3,8 @@ WORKDIR /app
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/app ./app
+RUN mkdir -p /data
+VOLUME /data
 ENV DATABASE_PATH=/data/sentinel.db
 ENV PORT=8000
 EXPOSE 8000
