@@ -553,6 +553,11 @@ class TreeFleetClient:
         result = run_status_from(normalized, messages)
         result["token_usage"] = None
         result["status"] = word
+        result["pr_urls"] = [
+            item.strip()
+            for item in (board.get("pr_urls") or [])
+            if isinstance(item, str) and item.strip()
+        ]
         return result
 
     def _transient(self, agent_id: str) -> dict:
