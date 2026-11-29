@@ -22,8 +22,11 @@ def trace(changed_identifiers: list[str], dep_graph: dict) -> dict:
         if cid in nodes:
             seeds.append(cid)
         else:
+            # A dotted id names its module, so it may match only that module's symbol (src.orders.f for
+            # orders.f). It never falls back to a same-named function elsewhere, e.g. a test-file helper.
+            # Only a bare name with no module is matched by name alone.
             for nid in nodes:
-                if nid.endswith("." + cid.split(".")[-1]) or nid == cid:
+                if nid == cid or nid.endswith("." + cid):
                     seeds.append(nid)
                     break
 

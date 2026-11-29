@@ -6,6 +6,42 @@ import re
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _DEF_RE = re.compile(r"^\+\s*(?:async\s+)?(?:def|class)\s+(\w+)")
+_ANY_DEF = re.compile(r"^(\s*)(?:async\s+)?(?:def|class)\s+(\w+)")
+
+
+def _indent(text: str) -> int:
+    return len(text) - len(text.lstrip(" \t"))
+
+
+def _body_edited_defs(hunk: dict) -> list[str]:
+    """Names of functions whose body lines changed in this hunk, even when the def line did not.
+
+    Tracks the enclosing def from the hunk header and the context lines. A changed line indented deeper
+    than that def marks it. Any other line at or above the def's indent ends the scope.
+    """
+    cur: tuple[str, int] | None = None
+    header = _ANY_DEF.match(hunk.get("section") or "")
+    if header:
+        cur = (header.group(2), _indent(header.group(1)))
+    found: list[str] = []
+    for line in hunk.get("content", "").splitlines():
+        if not line or line[0] not in " +-":
+            continue
+        kind, text = line[0], line[1:]
+        if not text.strip():
+            continue
+        match = _ANY_DEF.match(text)
+        if match and kind != "-":
+            cur = (match.group(2), _indent(match.group(1)))
+            continue
+        if cur is None:
+            continue
+        if _indent(text) > cur[1]:
+            if kind != " " and cur[0] not in found:
+                found.append(cur[0])
+        elif kind != "-":
+            cur = None
+    return found
 
 
 def parse_diff(diff_text: str) -> dict:
@@ -41,7 +77,7 @@ def parse_diff(diff_text: str) -> dict:
         m = _HUNK.match(line)
         if m and current is not None:
             start = int(m.group(2))
-            hunk = {"start_line": start, "end_line": start, "content": ""}
+            hunk = {"start_line": start, "end_line": start, "content": "", "section": line[m.end():].strip("\n")[1:]}
             current["hunks"].append(hunk)
             continue
         if hunk is not None:
@@ -80,6 +116,11 @@ def extract_changed_identifiers(diff_data, dep_graph: dict | None = None) -> lis
                 if not m:
                     continue
                 qid = f"{mod}.{m.group(1)}"
+                if qid not in seen:
+                    seen.add(qid)
+                    changed.append(qid)
+            for name in _body_edited_defs(hunk):
+                qid = f"{mod}.{name}"
                 if qid not in seen:
                     seen.add(qid)
                     changed.append(qid)

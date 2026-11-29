@@ -7,7 +7,8 @@ def generate_composer_prompt(diagnosis: dict, triage: dict) -> str:
     intent = diagnosis.get("intent_alignment") or {}
     issue_ref = ""
     if diagnosis.get("linked_issue"):
-        issue_ref = f"## Requirements from issue #{diagnosis['linked_issue']['number']}\n"
+        number = diagnosis["linked_issue"].get("number")
+        issue_ref = f"## Requirements from issue #{number}\n" if number else "## Requirements from the PR description\n"
         for req in intent.get("missing") or []:
             issue_ref += f"- [ ] {req}\n"
 
@@ -62,11 +63,13 @@ def format_review_markdown(diagnosis: dict, triage: dict) -> str:
     addressed = "\n".join(f"- ✅ {r}" for r in intent.get("addressed") or []) or "- None identified"
     missing = "\n".join(f"- ⚠️ {r}" for r in intent.get("missing") or []) or "- None"
     creep = "\n".join(f"- 🔀 {r}" for r in intent.get("scope_creep") or []) or "- None"
-    issue_ref = (
-        f"#{diagnosis['linked_issue']['number']}"
-        if diagnosis.get("linked_issue")
-        else "No issue linked"
-    )
+    linked = diagnosis.get("linked_issue") or {}
+    if linked.get("number"):
+        issue_ref = f"#{linked['number']}"
+    elif linked.get("title"):
+        issue_ref = f"PR description: {str(linked['title'])[:120]}"
+    else:
+        issue_ref = "No issue linked"
     br = diagnosis.get("blast_radius") or {}
     risk = float(br.get("risk_score") or 0)
 
