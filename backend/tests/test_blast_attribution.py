@@ -128,7 +128,7 @@ def test_pseudo_issue_without_a_number_never_prints_none():
     review = format_review_markdown(_diag(pseudo), {"severity": "LOW"})
     prompt = generate_composer_prompt(_diag(pseudo), {})
     assert "#None" not in review and "#None" not in prompt
-    assert "PR description: Add email validation" in review
+    assert "PR goal: Add email validation" in review
     assert "Requirements from the PR description" in prompt
 
 

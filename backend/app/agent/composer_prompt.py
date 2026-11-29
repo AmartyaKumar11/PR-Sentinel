@@ -52,6 +52,17 @@ Ensure tests exist for: {', '.join(br.get('untested_impacted') or []) or 'all co
 """
 
 
+def truncate_words(text: str, limit: int = 120) -> str:
+    """Cut at a word boundary and add an ellipsis. Text within the limit is returned unchanged."""
+    text = " ".join(str(text).split())
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    if text[limit - 1] != " " and " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:-") + "…"
+
+
 def format_review_markdown(diagnosis: dict, triage: dict) -> str:
     severity_emoji = {
         "TRIVIAL": "⚪",
@@ -67,11 +78,11 @@ def format_review_markdown(diagnosis: dict, triage: dict) -> str:
     creep = "\n".join(f"- 🔀 {r}" for r in intent.get("scope_creep") or []) or "- None"
     linked = diagnosis.get("linked_issue") or {}
     if linked.get("number"):
-        issue_ref = f"#{linked['number']}"
+        issue_line = f"Linked issue: #{linked['number']}"
     elif linked.get("title"):
-        issue_ref = f"PR description: {str(linked['title'])[:120]}"
+        issue_line = f"PR goal: {truncate_words(linked['title'])}"
     else:
-        issue_ref = "No issue linked"
+        issue_line = "Linked issue: No issue linked"
     br = diagnosis.get("blast_radius") or {}
     risk = float(br.get("risk_score") or 0)
     callers = impacted_callers(br)
@@ -82,7 +93,7 @@ def format_review_markdown(diagnosis: dict, triage: dict) -> str:
     return f"""## {e} PR Sentinel Review
 
 ### Intent alignment
-Linked issue: {issue_ref}
+{issue_line}
 
 **Addressed:**
 {addressed}
