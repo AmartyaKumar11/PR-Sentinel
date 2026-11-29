@@ -12,7 +12,7 @@ from app.agent.parser import parse_agent_output
 from app.agent.tools.setup import build_tool_registry
 from app.config import settings
 from app.database import get_db
-from app.services.diff_parser import extract_changed_identifiers, is_trivial_diff
+from app.services.diff_parser import extract_added_identifiers, extract_changed_identifiers, is_trivial_diff
 from app.services.jev_client import JevClient
 from app.services.jev_triage import (
     assemble_triage,
@@ -247,7 +247,10 @@ class AgentOrchestrator:
             step += 1
             await self._emit(task_id, step, "diagnose", "action", "trace_blast_radius", tool="trace_blast_radius")
             blast = await tools.execute(
-                "trace_blast_radius", changed_identifiers=identifiers, dep_graph=graph
+                "trace_blast_radius",
+                changed_identifiers=identifiers,
+                dep_graph=graph,
+                added=extract_added_identifiers(raw_diff),
             )
 
         context_block = ""

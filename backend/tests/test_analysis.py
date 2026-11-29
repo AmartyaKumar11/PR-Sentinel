@@ -63,7 +63,7 @@ def test_bom_and_inner_import_blast():
     assert "src.auth.reset_password" in ids
     pairs = {(e["from"], e["to"]) for e in graph["edges"]}
     assert ("src.auth.reset_password", "src.notifications.send_email") in pairs
-    br = trace_blast_radius(["src.auth.reset_password"], graph)
+    br = trace_blast_radius(["src.auth.reset_password"], graph, added=["src.auth.reset_password"])
     assert br["risk_score"] > 0
     assert br["highest_risk_path"]
     assert "src.notifications.send_email" in br["depth_1_impacted"]

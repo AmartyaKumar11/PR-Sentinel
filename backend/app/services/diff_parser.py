@@ -139,6 +139,38 @@ def extract_changed_identifiers(diff_data, dep_graph: dict | None = None) -> lis
     return changed
 
 
+_DEL_DEF_RE = re.compile(r"^-\s*(?:async\s+)?(?:def|class)\s+(\w+)")
+
+
+def extract_added_identifiers(diff_data) -> list[str]:
+    """Definitions that are new in the diff. A def line added with no removed def of the same name is new.
+
+    A signature edit shows as a removed and an added def line for one name, so it counts as edited, not new.
+    """
+    parsed = parse_diff(diff_data) if isinstance(diff_data, str) else diff_data
+    added: list[str] = []
+    for f in parsed.get("files", []):
+        path = f.get("path", "")
+        if not path.endswith(".py"):
+            continue
+        mod = _module_from_path(path)
+        plus: list[str] = []
+        minus: set[str] = set()
+        for hunk in f.get("hunks", []):
+            for line in hunk.get("content", "").splitlines():
+                m = _DEF_RE.match(line)
+                if m:
+                    plus.append(m.group(1))
+                m = _DEL_DEF_RE.match(line)
+                if m:
+                    minus.add(m.group(1))
+        for name in plus:
+            qid = f"{mod}.{name}"
+            if name not in minus and qid not in added:
+                added.append(qid)
+    return added
+
+
 def _ids_from_raw(diff: str) -> list[str]:
     return extract_changed_identifiers(parse_diff(diff))
 

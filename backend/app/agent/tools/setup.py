@@ -52,14 +52,16 @@ def build_tool_registry(owner: str, repo: str, gh: GitHubClient | None = None) -
         except Exception as e:
             return {"error": str(e), "nodes": [], "edges": []}
 
-    async def trace_blast_radius(changed_identifiers: list, dep_graph: dict | None = None) -> dict:
+    async def trace_blast_radius(
+        changed_identifiers: list, dep_graph: dict | None = None, added: list | None = None
+    ) -> dict:
         try:
             graph = dep_graph or {"nodes": [], "edges": []}
             if isinstance(changed_identifiers, str):
                 changed_identifiers = json.loads(changed_identifiers)
             if isinstance(graph, str):
                 graph = json.loads(graph)
-            return trace(changed_identifiers, graph)
+            return trace(changed_identifiers, graph, added)
         except Exception as e:
             return {"error": str(e), "risk_score": 0, "depth_1_impacted": [], "depth_2_impacted": []}
 
@@ -103,7 +105,7 @@ def build_tool_registry(owner: str, repo: str, gh: GitHubClient | None = None) -
         ToolDef(
             "trace_blast_radius",
             "BFS blast radius from changed identifiers.",
-            {"changed_identifiers": "list[string]", "dep_graph": "object"},
+            {"changed_identifiers": "list[string]", "dep_graph": "object", "added": "list[string]"},
             trace_blast_radius,
         )
     )

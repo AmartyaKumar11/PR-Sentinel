@@ -5,8 +5,13 @@ from __future__ import annotations
 from collections import defaultdict, deque
 
 
-def trace(changed_identifiers: list[str], dep_graph: dict) -> dict:
-    """BFS reverse dependents of changed identifiers."""
+def trace(changed_identifiers: list[str], dep_graph: dict, added: list[str] | set[str] | None = None) -> dict:
+    """BFS reverse dependents of changed identifiers.
+
+    `added` lists identifiers whose definition is new in the diff. Only those have their callees counted as
+    the first hop. An edited existing function never does, with or without callers: what it calls did not change.
+    """
+    added_ids = set(added or ())
     nodes = {n["id"]: n for n in dep_graph.get("nodes", [])}
     reverse: dict[str, list[str]] = defaultdict(list)
     forward: dict[str, list[str]] = defaultdict(list)
@@ -18,9 +23,12 @@ def trace(changed_identifiers: list[str], dep_graph: dict) -> dict:
             forward[src].append(tgt)
 
     seeds = []
+    new_seeds: set[str] = set()
     for cid in changed_identifiers:
         if cid in nodes:
             seeds.append(cid)
+            if cid in added_ids:
+                new_seeds.add(cid)
         else:
             # A dotted id names its module, so it may match only that module's symbol (src.orders.f for
             # orders.f). It never falls back to a same-named function elsewhere, e.g. a test-file helper.
@@ -28,6 +36,8 @@ def trace(changed_identifiers: list[str], dep_graph: dict) -> dict:
             for nid in nodes:
                 if nid == cid or nid.endswith("." + cid):
                     seeds.append(nid)
+                    if cid in added_ids or nid in added_ids:
+                        new_seeds.add(nid)
                     break
 
     depth_of: dict[str, int] = {}
@@ -43,8 +53,11 @@ def trace(changed_identifiers: list[str], dep_graph: dict) -> dict:
                 depth_of[caller] = d + 1
                 q.append((caller, d + 1))
 
-    # A brand-new function has no callers. Its callees are the first hop.
+    # A function added in this diff has no callers yet, so its callees are the first hop. An edited existing
+    # function never gets this: its callees are unchanged, so they are not downstream of the change.
     for s in list(seeds):
+        if s not in new_seeds:
+            continue
         for callee in forward.get(s, []):
             if callee not in depth_of:
                 depth_of[callee] = 1
@@ -85,7 +98,9 @@ def trace(changed_identifiers: list[str], dep_graph: dict) -> dict:
         "depth_1_impacted": depth_1,
         "depth_2_impacted": depth_2,
         "depth_3_impacted": depth_3,
-        "highest_risk_path": _highest_path(seeds, reverse, depth_of, forward),
+        "highest_risk_path": _highest_path(
+            seeds, reverse, depth_of, {s: forward.get(s, []) for s in new_seeds}
+        ),
         "risk_score": round(risk, 2),
         "untested_impacted": untested,
         "untested": untested,
@@ -97,8 +112,8 @@ def trace(changed_identifiers: list[str], dep_graph: dict) -> dict:
     }
 
 
-def trace_blast_radius(changed_identifiers: list[str], dep_graph: dict) -> dict:
-    return trace(changed_identifiers, dep_graph)
+def trace_blast_radius(changed_identifiers: list[str], dep_graph: dict, added: list[str] | None = None) -> dict:
+    return trace(changed_identifiers, dep_graph, added)
 
 
 def _has_test(src_path: str, files_in_graph: set) -> bool:
