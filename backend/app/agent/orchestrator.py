@@ -633,50 +633,8 @@ class AgentOrchestrator:
     async def _notify_discord(self, task_id, owner, repo, pr_number, diagnosis, triage, composer, head_sha=""):
         if await self._autopilot_fix(task_id, owner, repo, pr_number, head_sha, triage):
             return
-        auto = False
-        if settings.CURSOR_API_KEY:
-            try:
-                from typesafe_sdk import Noul
-
-                missing = (diagnosis.get("intent_alignment") or {}).get("missing") or []
-                answers = await self.jev.evaluate(
-                    state={
-                        "severity": triage.get("severity"),
-                        "risk_score": (diagnosis.get("blast_radius") or {}).get("risk_score", 0),
-                        "missing_count": len(missing),
-                    },
-                    questions={
-                        "auto_approvable": Noul(
-                            instructions=(
-                                "This fix is low-risk enough to auto-approve without human confirmation. "
-                                "Only true for LOW severity with risk_score under 0.2 and no missing requirements."
-                            )
-                        )
-                    },
-                )
-                auto = answers["auto_approvable"].noul > 0.85
-            except Exception:
-                logger.warning("auto-approve check failed", exc_info=True)
-        if auto and triage.get("action") != "skip":
-            from app.services.cursor_client import cursor
-
-            result = await cursor.launch_on_pull(f"{owner}/{repo}", pr_number, composer)
-            if result.get("error") == "pr_not_launchable":
-                logger.warning("auto-approve skipped: %s", result.get("reason"))
-            else:
-                db = await get_db()
-                await db.execute(
-                    "UPDATE tasks SET cursor_agent_id = ? WHERE id = ?",
-                    (result["agent_id"], task_id),
-                )
-                await db.commit()
-                await update_task_status(db, task_id, "accepted")
-                from app.discord.bot import bot
-                from app.discord.views import monitor_agent
-
-                if bot.channel is not None:
-                    asyncio.create_task(monitor_agent(result["agent_id"], bot.channel, task_id))
-                return
+        # No other path may launch a fix here. A fix starts only from _autopilot_fix (flag on, TreeFleet PR,
+        # not skip) or when the owner presses Approve Fix. The old Jev "auto_approvable" launch is removed.
         try:
             from app.discord.bot import bot
 
