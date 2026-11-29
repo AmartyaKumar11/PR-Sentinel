@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.services.blast_radius import impacted_callers
+from app.services.blast_radius import impacted_callers, untested_and_unknown
 
 
 def generate_composer_prompt(diagnosis: dict, triage: dict) -> str:
@@ -88,7 +88,14 @@ def format_review_markdown(diagnosis: dict, triage: dict) -> str:
     callers = impacted_callers(br)
     names = [c["name"] for c in callers]
     top = ", ".join(names[:5]) + (f" (+{len(names) - 5} more)" if len(names) > 5 else "")
-    untested = [n for n in (br.get("untested_impacted") or []) if n in set(names)]
+    untested, unknown = untested_and_unknown(br)
+    if untested:
+        untested_text = ", ".join(untested)
+    else:
+        untested_text = "none confirmed" if unknown else "all covered"
+    unknown_line = (
+        f"{chr(10)}- Test coverage unknown for: {', '.join(unknown)} (tests could not be fully read)" if unknown else ""
+    )
 
     return f"""## {e} PR Sentinel Review
 
@@ -109,7 +116,7 @@ def format_review_markdown(diagnosis: dict, triage: dict) -> str:
 - Impacted: {len(callers)} downstream dependents (callers){chr(10) + '- Top impacted: ' + top if top else ''}
 - Highest-risk path: `{br.get('highest_risk_path') or 'N/A'}`
 - Risk score: {risk:.2f}
-- Untested, of those impacted: {', '.join(untested) or 'all covered'}
+- Untested, of those impacted: {untested_text}{unknown_line}
 
 ### Overall: {triage.get('severity')}
 {triage.get('justification', '')}

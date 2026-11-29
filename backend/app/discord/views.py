@@ -10,6 +10,7 @@ import discord
 
 from app.config import settings
 from app.database import get_db
+from app.services.blast_radius import impacted_callers, untested_and_unknown
 from app.services.cursor_client import cursor, format_progress, launch_refusal, model_label
 from app.services.github_client import GitHubClient, is_merge_conflict
 from app.services.task_manager import (
@@ -623,8 +624,12 @@ async def _show_details(interaction: discord.Interaction, task_id: str) -> None:
     lines += [f"  🔀 {s}" for s in creep] or ["  none"]
     lines.append(f"\n**Blast radius:** risk {blast.get('risk_score', 0):.2f}")
     lines.append(f"**Path:** `{blast.get('highest_risk_path') or 'N/A'}`")
-    untested = ", ".join(blast.get("untested_impacted") or []) or "all covered"
+    untested_names, unknown_names = untested_and_unknown(blast)
+    untested = ", ".join(untested_names) or ("none confirmed" if unknown_names else "all covered")
+    lines.append(f"**Impacted:** {len(impacted_callers(blast))} downstream dependents")
     lines.append(f"**Untested:** {untested}")
+    if unknown_names:
+        lines.append(f"**Coverage unknown:** {', '.join(unknown_names)}")
     await interaction.followup.send("\n".join(lines), ephemeral=True)
 
 

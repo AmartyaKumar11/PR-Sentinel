@@ -20,6 +20,20 @@ from app.services.origin import (
 )
 
 
+class FileSkipped(Exception):
+    """A file the graph fetch deliberately did not read (too large, or no inline content)."""
+
+    def __init__(self, path: str, reason: str):
+        super().__init__(f"{path}: {reason}")
+        self.path = path
+        self.reason = reason
+
+
+_RETRY_STATUSES = {403, 429}
+_FETCH_ATTEMPTS = 4
+_sleep = asyncio.sleep
+
+
 class GitHubClient:
     def __init__(self, token: str | None = None, owner: str | None = None, repo: str | None = None):
         self.owner = owner
@@ -135,6 +149,32 @@ class GitHubClient:
         start = max(0, 90)
         end = min(len(lines), 110)
         return "\n".join(lines[start:end])
+
+    async def fetch_source(self, owner: str, repo: str, path: str, ref: str, max_bytes: int) -> str:
+        """Full file text for the graph fetch. No line truncation.
+
+        Retries 403 and 429 with backoff (Retry-After wins when present). Raises FileSkipped for a file over
+        max_bytes or one GitHub will not inline, and raises on any other failure.
+        """
+        for attempt in range(_FETCH_ATTEMPTS):
+            r = await self._client.get(f"/repos/{owner}/{repo}/contents/{path}", params={"ref": ref})
+            if r.status_code in _RETRY_STATUSES and attempt < _FETCH_ATTEMPTS - 1:
+                try:
+                    delay = float(r.headers.get("retry-after", ""))
+                except ValueError:
+                    delay = 0.5 * 2**attempt
+                await _sleep(min(max(delay, 0.0), 10.0))
+                continue
+            r.raise_for_status()
+            data = r.json()
+            if not isinstance(data, dict):
+                raise FileSkipped(path, "not a file")
+            if int(data.get("size") or 0) > max_bytes:
+                raise FileSkipped(path, f"{data.get('size')} bytes is over the {max_bytes} byte cap")
+            if data.get("encoding") != "base64":
+                raise FileSkipped(path, "GitHub returned no inline content")
+            return base64.b64decode(data.get("content") or "").decode("utf-8", errors="replace")
+        raise RuntimeError("unreachable")
 
     async def read_text(self, owner: str, repo: str, path: str, ref: str) -> str | None:
         """Full file text. None when the path is missing. Does not truncate."""

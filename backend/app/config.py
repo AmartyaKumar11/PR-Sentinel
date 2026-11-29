@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     # Global cap on concurrent full analyses. Assumes ONE uvicorn worker: the
     # semaphore and the merge locks are in-process.
     MAX_CONCURRENT_REVIEWS: int = 2
+    GRAPH_MAX_FILE_BYTES: int = 200_000
+    GRAPH_FETCH_CONCURRENCY: int = 5
     # Local runs only: skip the startup checks on the webhook secret and token.
     ALLOW_INSECURE_DEV: bool = False
 

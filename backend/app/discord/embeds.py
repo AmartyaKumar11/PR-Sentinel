@@ -4,6 +4,8 @@ import json
 
 import discord
 
+from app.services.blast_radius import impacted_callers
+
 SEVERITY_COLORS = {
     "TRIVIAL": 0x9CA3AF,
     "LOW": 0x22C55E,
@@ -52,6 +54,7 @@ def build_task_embed(task: dict) -> discord.Embed:
     embed.add_field(
         name="💥 Blast radius",
         value=(
+            f"Impacted: {len(impacted_callers(blast))} | "
             f"Risk: {blast.get('risk_score', 0):.2f} | "
             f"Path: `{blast.get('highest_risk_path') or 'N/A'}`"
         ),

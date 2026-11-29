@@ -5,11 +5,20 @@ from __future__ import annotations
 from collections import defaultdict, deque
 
 
-def trace(changed_identifiers: list[str], dep_graph: dict, added: list[str] | set[str] | None = None) -> dict:
+def trace(
+    changed_identifiers: list[str],
+    dep_graph: dict,
+    added: list[str] | set[str] | None = None,
+    coverage: dict | None = None,
+) -> dict:
     """BFS reverse dependents of changed identifiers.
 
     `added` lists identifiers whose definition is new in the diff. Only those have their callees counted as
     the first hop. An edited existing function never does, with or without callers: what it calls did not change.
+
+    `coverage` is the result of the separate coverage pass ({"covered": [...], "complete": bool}). A symbol in
+    `covered` is tested. Outside it, the symbol is untested only when coverage is complete. With no coverage,
+    or an incomplete one, its test status is unknown and it is listed in `coverage_unknown`, never as untested.
     """
     added_ids = set(added or ())
     nodes = {n["id"]: n for n in dep_graph.get("nodes", [])}
@@ -69,14 +78,16 @@ def trace(changed_identifiers: list[str], dep_graph: dict, added: list[str] | se
     depth_2 = [n for n, d in depth_of.items() if d == 2]
     depth_3 = [n for n, d in depth_of.items() if d >= 3]
 
-    files_in_graph = {n.get("file") for n in nodes.values()}
+    covered = set((coverage or {}).get("covered") or [])
+    complete = bool((coverage or {}).get("complete"))
     impacted_details = []
     untested = []
+    unknown = []
     for n, d in depth_of.items():
         if d == 0:
             continue
         path = nodes.get(n, {}).get("file", "")
-        has_test = _has_test(path, files_in_graph)
+        has_test = True if n in covered else (False if complete else None)
         impacted_details.append(
             {
                 "name": n,
@@ -86,8 +97,10 @@ def trace(changed_identifiers: list[str], dep_graph: dict, added: list[str] | se
                 "via": "callee" if n in callee_hops else "caller",
             }
         )
-        if not has_test:
+        if has_test is False:
             untested.append(n)
+        elif has_test is None:
+            unknown.append(n)
 
     total = max(len(nodes), 1)
     num_impacted = len([d for d in depth_of.values() if d > 0])
@@ -112,6 +125,9 @@ def trace(changed_identifiers: list[str], dep_graph: dict, added: list[str] | se
         "risk_score": round(risk, 2),
         "untested_impacted": untested,
         "untested": untested,
+        "coverage_unknown": unknown,
+        "coverage_complete": complete,
+        "coverage_unknown_reason": list((coverage or {}).get("unknown_reason") or []),
         "impacted": [
             {"name": i["name"], "depth": i["depth"], "path": i["file"]}
             for i in impacted_details
@@ -137,19 +153,18 @@ def impacted_callers(blast: dict) -> list[dict]:
     return sorted(callers, key=lambda i: (i.get("depth", 9), i.get("name", "")))
 
 
-def trace_blast_radius(changed_identifiers: list[str], dep_graph: dict, added: list[str] | None = None) -> dict:
-    return trace(changed_identifiers, dep_graph, added)
+def untested_and_unknown(blast: dict) -> tuple[list[str], list[str]]:
+    """Untested and coverage-unknown names, limited to the impacted callers the comment counts."""
+    callers = [c["name"] for c in impacted_callers(blast)]
+    untested = set(blast.get("untested_impacted") or [])
+    unknown = set(blast.get("coverage_unknown") or [])
+    return [n for n in callers if n in untested], [n for n in callers if n in unknown]
 
 
-def _has_test(src_path: str, files_in_graph: set) -> bool:
-    if not src_path.startswith("src/"):
-        return True
-    name = src_path.replace("\\", "/").split("/")[-1].removesuffix(".py")
-    expected = f"tests/test_{name}.py"
-    if expected in files_in_graph:
-        return True
-    # demo heuristic: auth/users/orders have tests on disk even if not in graph
-    return name in {"auth", "users", "orders"}
+def trace_blast_radius(
+    changed_identifiers: list[str], dep_graph: dict, added: list[str] | None = None, coverage: dict | None = None
+) -> dict:
+    return trace(changed_identifiers, dep_graph, added, coverage)
 
 
 def _highest_path(seeds: list[str], reverse: dict, depth_of: dict, forward: dict | None = None) -> str:

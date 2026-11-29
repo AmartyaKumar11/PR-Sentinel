@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from app.services.parsers.base import LanguageParser
 from app.services.parsers.python_parser import PythonParser
-from app.services.parsers.universal_parser import EXTENSION_MAP, UniversalParser
+from app.services.parsers.universal_parser import EXTENSION_MAP, UniversalParser, _parser
 
 SUPPORTED_EXTENSIONS = set(EXTENSION_MAP)
 
@@ -15,6 +15,24 @@ def _ext(file_path: str) -> str:
 
 def is_supported_source(path: str) -> bool:
     return _ext(path) in SUPPORTED_EXTENSIONS
+
+
+def parses_cleanly(file_path: str, source: str) -> bool:
+    """True when the file parses without a syntax error. build_graph drops a broken file without saying so."""
+    ext = _ext(file_path)
+    text = source.lstrip("﻿")
+    try:
+        if ext == ".py":
+            import ast
+
+            ast.parse(text)
+            return True
+        grammar = EXTENSION_MAP.get(ext)
+        if not grammar:
+            return False
+        return not _parser(grammar).parse(text.encode("utf-8")).root_node.has_error
+    except Exception:
+        return False
 
 
 def get_parser(file_path: str) -> LanguageParser | None:

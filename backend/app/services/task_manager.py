@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 import json
 
+from app.services.blast_radius import impacted_callers
+
 # Valid transitions from DATABASE.md
 _TRANSITIONS = {
     "pending": {"dispatched", "dismissed", "error"},
@@ -86,7 +88,7 @@ async def get_tasks(db, repo: str, statuses: list[str]) -> list[dict]:
             br = json.loads(d.get("blast_radius_json") or "{}")
         except (json.JSONDecodeError, TypeError):
             pass
-        impact = len(br.get("depth_1_impacted", [])) + len(br.get("depth_2_impacted", []))
+        impact = len(impacted_callers(br))
         d["blast_radius_summary"] = f"{impact} downstream dependents, risk {br.get('risk_score', 0)}"
         intent_gaps = []
         try:

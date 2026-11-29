@@ -13,6 +13,7 @@ from app.agent.tools.setup import build_tool_registry
 from app.config import settings
 from app.database import get_db
 from app.services.diff_parser import extract_added_identifiers, extract_changed_identifiers, is_trivial_diff
+from app.services.blast_radius import impacted_callers, untested_and_unknown
 from app.services.jev_client import JevClient
 from app.services.jev_triage import (
     assemble_triage,
@@ -239,6 +240,7 @@ class AgentOrchestrator:
             "highest_risk_path": "",
             "risk_score": 0.0,
             "untested_impacted": [],
+            "coverage_unknown": [],
         }
         if not skip_graph and identifiers:
             step += 1
@@ -246,11 +248,15 @@ class AgentOrchestrator:
             graph = await tools.execute("build_dependency_graph", ref=head_sha, path_filter="src/")
             step += 1
             await self._emit(task_id, step, "diagnose", "action", "trace_blast_radius", tool="trace_blast_radius")
+            step += 1
+            await self._emit(task_id, step, "diagnose", "action", "build_coverage", tool="build_coverage")
+            coverage = await tools.execute("build_coverage", ref=head_sha)
             blast = await tools.execute(
                 "trace_blast_radius",
                 changed_identifiers=identifiers,
                 dep_graph=graph,
                 added=extract_added_identifiers(raw_diff),
+                coverage=coverage,
             )
 
         context_block = ""
@@ -350,9 +356,8 @@ class AgentOrchestrator:
             "has_scope_creep": len(scope) > 0,
             "has_missing_requirements": len(missing) > 0,
             "blast_radius": {
-                "impacted_count": len(br.get("depth_1_impacted") or [])
-                + len(br.get("depth_2_impacted") or []),
-                "untested_count": len(br.get("untested_impacted") or []),
+                "impacted_count": len(impacted_callers(br)),
+                "untested_count": len(untested_and_unknown(br)[0]),
                 "highest_risk_path": br.get("highest_risk_path", ""),
             },
         }
