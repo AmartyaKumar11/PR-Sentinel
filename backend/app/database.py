@@ -90,6 +90,13 @@ CREATE TABLE IF NOT EXISTS verify_runs (
     PRIMARY KEY (repo, pr_number, head_sha)
 );
 
+CREATE TABLE IF NOT EXISTS summary_comments (
+    repo      TEXT NOT NULL,
+    pr_number INTEGER NOT NULL,
+    head_sha  TEXT NOT NULL,
+    PRIMARY KEY (repo, pr_number, head_sha)
+);
+
 CREATE TABLE IF NOT EXISTS auto_fixes (
     repo      TEXT NOT NULL,
     pr_number INTEGER NOT NULL,

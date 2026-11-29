@@ -99,3 +99,37 @@ def pseudo_issue(body: str | None) -> dict | None:
         "state": None,
         "acceptance": parsed["acceptance"],
     }
+
+
+def build_summary(diagnosis: dict, triage: dict) -> str:
+    """Short comment for autopilot PRs where no findings comment is posted. <= 25 lines."""
+    intent = diagnosis.get("intent_alignment") or {}
+    addressed = list(intent.get("addressed") or [])
+    missing = list(intent.get("missing") or [])
+    creep = list(intent.get("scope_creep") or [])
+    if triage.get("severity") == "TRIVIAL" or missing or creep:
+        reason = (triage.get("justification") or "no reason given").strip().splitlines()[0][:200]
+        verdict = f"Sentinel review: triage skipped this PR: {reason}"
+    else:
+        verdict = "Sentinel review: no blocking issues found"
+    lines = [verdict, ""]
+    total = len(addressed) + len(missing)
+    if total:
+        lines.append(f"Acceptance criteria: {len(addressed)} of {total} satisfied")
+        lines.extend(f"- unmet: {str(m)[:200]}" for m in missing[:5])
+    else:
+        lines.append("Acceptance criteria: none listed")
+    if creep:
+        lines.append(f"Scope creep: {', '.join(str(c)[:80] for c in creep[:3])}")
+    lines.append(f"Files reviewed: {len(diagnosis.get('changed_files') or [])}")
+    blast = diagnosis.get("blast_radius") or {}
+    details = sorted(
+        blast.get("impacted_details") or [], key=lambda i: (i.get("depth", 9), i.get("name", ""))
+    )
+    if details:
+        lines.append("Top dependents:")
+        for d in details[:5]:
+            lines.append(f"- {d.get('name')} ({d.get('file') or 'unknown'}), depth {d.get('depth')}")
+    else:
+        lines.append("Dependents: none found")
+    return "\n".join(lines[:25])

@@ -433,6 +433,23 @@ async def claim_verify(db, repo: str, pr_number: int, head_sha: str) -> bool:
     )
 
 
+async def claim_summary(db, repo: str, pr_number: int, head_sha: str) -> bool:
+    """True once per head SHA. At most one autopilot summary comment."""
+    return await _insert_once(
+        db,
+        "INSERT OR IGNORE INTO summary_comments (repo, pr_number, head_sha) VALUES (?, ?, ?)",
+        (repo, pr_number, head_sha),
+    )
+
+
+async def release_summary(db, repo: str, pr_number: int, head_sha: str) -> None:
+    await db.execute(
+        "DELETE FROM summary_comments WHERE repo = ? AND pr_number = ? AND head_sha = ?",
+        (repo, pr_number, head_sha),
+    )
+    await db.commit()
+
+
 async def claim_auto_fix(db, repo: str, pr_number: int, head_sha: str) -> bool:
     """True once per head SHA. At most one automatic fix launch."""
     return await _insert_once(

@@ -86,11 +86,14 @@ class AgentOrchestrator:
         pr_number: int,
         head_sha: str,
         mode: str = "full",
+        summary: bool = False,
     ):
         try:
             if mode == "full":
                 async with review_slot(pr_number):
-                    await self._run_full(task_id, owner, repo, pr_number, head_sha)
+                    await self._run_full(
+                        task_id, owner, repo, pr_number, head_sha, summary=summary
+                    )
             elif mode == "verify":
                 await self._run_jev_verify(task_id, owner, repo, pr_number, head_sha)
         except Exception as e:
@@ -108,7 +111,7 @@ class AgentOrchestrator:
         except Exception:
             pass
 
-    async def _run_full(self, task_id, owner, repo, pr_number, head_sha):
+    async def _run_full(self, task_id, owner, repo, pr_number, head_sha, summary: bool = False):
         diagnosis, context_block = await self._run_diagnose(
             task_id, owner, repo, pr_number, head_sha
         )
@@ -134,6 +137,7 @@ class AgentOrchestrator:
             diagnosis,
             triage,
             context_block,
+            summary=summary,
         )
 
     async def _emit(self, task_id, step, phase, type_, content, **extra):
@@ -395,7 +399,8 @@ class AgentOrchestrator:
         return triage
 
     async def _run_dispatch(
-        self, task_id, owner, repo, pr_number, head_sha, diagnosis, triage, context_block: str = ""
+        self, task_id, owner, repo, pr_number, head_sha, diagnosis, triage,
+        context_block: str = "", summary: bool = False,
     ):
         # Sync intent onto diagnosis for templates
         if triage.get("intent_alignment"):
@@ -447,6 +452,8 @@ class AgentOrchestrator:
                 await update_task_status(db, task_id, "dispatched")
         else:
             await update_task_status(db, task_id, "dispatched")
+            if summary:
+                await self._post_summary(owner, repo, pr_number, head_sha, diagnosis, triage)
 
         await self._emit_and_persist(
             task_id,
@@ -461,6 +468,35 @@ class AgentOrchestrator:
             spawn_refresh(owner, repo, head_sha, _changed_paths(diagnosis))
         except Exception:
             logger.warning("context refresh schedule failed", exc_info=True)
+
+    async def _post_summary(self, owner, repo, pr_number, head_sha, diagnosis, triage):
+        """Autopilot, TreeFleet PRs only: one comment per head SHA when nothing else is posted."""
+        from app.services.origin import build_summary
+        from app.services.task_manager import claim_summary, release_summary
+
+        db = await get_db()
+        full = f"{owner}/{repo}"
+        if not await claim_summary(db, full, pr_number, head_sha):
+            logger.info("skip PR #%s: summary already posted for %s", pr_number, head_sha[:7])
+            return
+        github = None
+        try:
+            from app.services.github_client import GitHubClient
+
+            github = GitHubClient()
+            await github.post_comment(
+                owner, repo, pr_number, build_summary(diagnosis, triage)
+            )
+            logger.info("summary comment posted PR #%s", pr_number)
+        except Exception:
+            await release_summary(db, full, pr_number, head_sha)
+            logger.warning("summary comment failed PR #%s", pr_number, exc_info=True)
+        finally:
+            if github is not None:
+                try:
+                    await github.close()
+                except Exception:
+                    pass
 
     async def _run_jev_verify(self, task_id, owner, repo, pr_number, head_sha):
         db = await get_db()

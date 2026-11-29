@@ -100,7 +100,7 @@ async def github_webhook(request: Request):
 
     auto = settings.AUTOPILOT_ANALYZE and is_treefleet_pr(meta["head_ref"], pr.get("body"))
     if auto:
-        started = await start_analysis(pending_id)
+        started = await start_analysis(pending_id, summary=True)
         if created or started:
             meta["auto_started"] = True
             meta["id"] = pending_id
@@ -115,8 +115,11 @@ async def github_webhook(request: Request):
 _ACTIONS = ("opened", "synchronize", "ready_for_review")
 
 
-async def start_analysis(pending_id: str) -> bool:
-    """The Analyze button path. Claims the pending row once, then runs mode=full."""
+async def start_analysis(pending_id: str, summary: bool = False) -> bool:
+    """The Analyze button path. Claims the pending row once, then runs mode=full.
+
+    summary=True is only passed by the autopilot webhook path (TreeFleet PRs).
+    """
     db = await get_db()
     pending = await get_pending(db, pending_id)
     if not pending or not await claim_pending(db, pending_id):
@@ -130,6 +133,7 @@ async def start_analysis(pending_id: str) -> bool:
             int(pending["pr_number"]),
             pending["head_sha"],
             mode="full",
+            summary=summary,
         )
     )
     return True
