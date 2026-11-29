@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from app.services.blast_radius import impacted_callers
+
 
 def generate_composer_prompt(diagnosis: dict, triage: dict) -> str:
     intent = diagnosis.get("intent_alignment") or {}
@@ -26,7 +28,7 @@ def generate_composer_prompt(diagnosis: dict, triage: dict) -> str:
     blast_section = ""
     br = diagnosis.get("blast_radius") or {}
     if br.get("risk_score", 0) > 0:
-        impacted = len(br.get("depth_1_impacted") or []) + len(br.get("depth_2_impacted") or [])
+        impacted = len(impacted_callers(br))
         blast_section = f"""## Blast radius warning
 This change impacts {impacted} downstream functions.
 Highest risk path: {br.get('highest_risk_path', '')}
@@ -72,6 +74,10 @@ def format_review_markdown(diagnosis: dict, triage: dict) -> str:
         issue_ref = "No issue linked"
     br = diagnosis.get("blast_radius") or {}
     risk = float(br.get("risk_score") or 0)
+    callers = impacted_callers(br)
+    names = [c["name"] for c in callers]
+    top = ", ".join(names[:5]) + (f" (+{len(names) - 5} more)" if len(names) > 5 else "")
+    untested = [n for n in (br.get("untested_impacted") or []) if n in set(names)]
 
     return f"""## {e} PR Sentinel Review
 
@@ -89,10 +95,10 @@ Linked issue: {issue_ref}
 
 ### Blast radius
 - Changed: {', '.join(br.get('directly_changed') or []) or 'none'}
-- Impacted: {len(br.get('depth_1_impacted') or []) + len(br.get('depth_2_impacted') or [])} downstream dependents
+- Impacted: {len(callers)} downstream dependents (callers){chr(10) + '- Top impacted: ' + top if top else ''}
 - Highest-risk path: `{br.get('highest_risk_path') or 'N/A'}`
 - Risk score: {risk:.2f}
-- Untested impacted: {', '.join(br.get('untested_impacted') or []) or 'all covered'}
+- Untested, of those impacted: {', '.join(untested) or 'all covered'}
 
 ### Overall: {triage.get('severity')}
 {triage.get('justification', '')}

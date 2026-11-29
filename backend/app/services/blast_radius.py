@@ -55,12 +55,14 @@ def trace(changed_identifiers: list[str], dep_graph: dict, added: list[str] | se
 
     # A function added in this diff has no callers yet, so its callees are the first hop. An edited existing
     # function never gets this: its callees are unchanged, so they are not downstream of the change.
+    callee_hops: set[str] = set()
     for s in list(seeds):
         if s not in new_seeds:
             continue
         for callee in forward.get(s, []):
             if callee not in depth_of:
                 depth_of[callee] = 1
+                callee_hops.add(callee)
 
     directly = [n for n, d in depth_of.items() if d == 0]
     depth_1 = [n for n, d in depth_of.items() if d == 1]
@@ -76,7 +78,13 @@ def trace(changed_identifiers: list[str], dep_graph: dict, added: list[str] | se
         path = nodes.get(n, {}).get("file", "")
         has_test = _has_test(path, files_in_graph)
         impacted_details.append(
-            {"name": n, "depth": d, "file": path, "has_test": has_test}
+            {
+                "name": n,
+                "depth": d,
+                "file": path,
+                "has_test": has_test,
+                "via": "callee" if n in callee_hops else "caller",
+            }
         )
         if not has_test:
             untested.append(n)
@@ -110,6 +118,23 @@ def trace(changed_identifiers: list[str], dep_graph: dict, added: list[str] | se
         ],
         "impacted_details": impacted_details,
     }
+
+
+def impacted_callers(blast: dict) -> list[dict]:
+    """The one list the review comment counts and names from: callers of the change, nearest first.
+
+    Sorted by depth, then name. Callees of a newly added function are left out, since a new function has
+    no dependents yet. Falls back to the depth lists for a result that carries no impacted_details.
+    """
+    details = blast.get("impacted_details")
+    if details is None:
+        details = [
+            {"name": n, "depth": d, "via": "caller"}
+            for d, key in ((1, "depth_1_impacted"), (2, "depth_2_impacted"), (3, "depth_3_impacted"))
+            for n in blast.get(key) or []
+        ]
+    callers = [i for i in details if i.get("via", "caller") == "caller"]
+    return sorted(callers, key=lambda i: (i.get("depth", 9), i.get("name", "")))
 
 
 def trace_blast_radius(changed_identifiers: list[str], dep_graph: dict, added: list[str] | None = None) -> dict:
