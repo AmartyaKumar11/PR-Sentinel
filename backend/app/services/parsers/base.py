@@ -10,6 +10,14 @@ __all__ = ["GraphEdge", "GraphNode", "LanguageParser", "module_name", "node_text
 _PREFIXES = ("src/", "lib/", "pkg/", "app/", "internal/", "cmd/", "com/")
 
 
+TEST_PREFIXES = ("tests/", "test/")
+
+
+def is_test_path(file_path: str) -> bool:
+    """Files the coverage pass reads. They never feed the dependency graph used for blast radius."""
+    return file_path.replace("\\", "/").startswith(TEST_PREFIXES)
+
+
 def module_name(file_path: str) -> str:
     """src/auth.py → auth. src/utils/helpers.ts → utils.helpers."""
     path = file_path.replace("\\", "/")

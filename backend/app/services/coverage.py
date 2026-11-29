@@ -5,12 +5,7 @@ from __future__ import annotations
 from collections import deque
 
 from app.services.graph_builder import build_graph, is_supported_source, parses_cleanly
-
-TEST_PREFIXES = ("tests/", "test/")
-
-
-def is_test_path(path: str) -> bool:
-    return path.replace("\\", "/").startswith(TEST_PREFIXES)
+from app.services.parsers.base import is_test_path
 
 
 def compute_coverage(files: dict[str, str], failed: dict[str, str] | None = None) -> dict:

@@ -49,7 +49,8 @@ def build_tool_registry(owner: str, repo: str, gh: GitHubClient | None = None) -
             # An empty graph is a failed parse (UTF-8 BOM), not a valid SHA snapshot.
             if cached and cached.get("nodes"):
                 return cached
-            paths = [p for p in await _paths(ref) if p.startswith(path_filter)]
+            # Test files never enter the graph that blast radius reads, whatever the filter.
+            paths = [p for p in await _paths(ref) if p.startswith(path_filter) and not is_test_path(p)]
             files, failed = await fetch_files(gh, owner, repo, ref, paths, texts.setdefault(ref, {}))
             graph = build_graph(files)
             # A transient failure must not become the snapshot for this SHA.

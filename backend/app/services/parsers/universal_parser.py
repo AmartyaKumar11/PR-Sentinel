@@ -6,7 +6,7 @@ Edges over-estimate. An ambiguous call name links to every matching definition.
 from __future__ import annotations
 
 from app.services.ast_parser import GraphEdge, GraphNode
-from app.services.parsers.base import LanguageParser, module_name, node_key, node_text, walk
+from app.services.parsers.base import LanguageParser, is_test_path, module_name, node_key, node_text, walk
 
 # The only per-language table. Python is listed so the file filter accepts .py;
 # graph_builder sends .py to PythonParser, not here.
@@ -185,10 +185,20 @@ class UniversalParser(LanguageParser):
                 ),
             )
 
+        test_file = is_test_path(file_path)
+
         def add_call(anchor, callee: str | None) -> None:
             if not callee:
                 return
             source = _enclosing(anchor, ids, "function")
+            if source is None and test_file and module:
+                # it(...), test(...) and describe(...) bodies are anonymous callbacks. Their calls belong to one
+                # per-file test node so the coverage pass can see them. Only under tests/, never in src/.
+                source = module
+                nodes.setdefault(
+                    source,
+                    GraphNode(id=source, file=file_path, type="function", line=1, name=module.rsplit(".", 1)[-1]),
+                )
             if source:
                 self.calls.append((source, callee, file_path))
 
