@@ -530,6 +530,9 @@ async def handle_component(interaction: discord.Interaction) -> None:
     if label == "Override & Merge":
         await _override_click(interaction, entity_id)
         return
+    # Before _run_button: its ack would disable the buttons, and a warned click must leave Merge usable.
+    if label == "Merge" and not await _merge_confirmed(interaction, entity_id):
+        return
 
     async def work():
         await _dispatch_label(label, entity_id, interaction)
@@ -561,6 +564,50 @@ async def _dispatch_label(label: str, entity_id: str, interaction: discord.Inter
         await _dismiss(interaction, entity_id)
     else:
         await interaction.followup.send(f"Unknown button: {label or 'unlabeled'}", ephemeral=True)
+
+
+_merge_warned: set[tuple[str, str]] = set()  # (task id, head sha): the first Merge click was answered with a warning
+
+
+def merge_warning(verification: dict | None, head_sha: str | None) -> str | None:
+    """Why the first Merge click must be confirmed. None means verification passed for the latest commit."""
+    stale = bool(verification) and bool(head_sha) and verification.get("head_sha") not in (None, "", head_sha)
+    if not verification or stale:
+        return "Verification hasn't finished for the latest commit. Click Merge again to merge anyway."
+    if verification.get("all_resolved"):
+        return None
+    items = [str(i) for i in verification.get("remaining_items") or []] or ["New problems were detected."]
+    return (
+        "Verification is Partial for the latest commit:\n"
+        + "\n".join(f"• {i}" for i in items)
+        + "\nClick Merge again to merge anyway."
+    )
+
+
+async def _merge_confirmed(interaction: discord.Interaction, task_id: str) -> bool:
+    """True when this Merge click may go on. Otherwise the warning was sent and the next click confirms.
+
+    The confirmation is per task and per head SHA, so a new push asks again.
+    """
+    if not await owner_only(interaction):
+        return False
+    task = await get_task(await get_db(), task_id)
+    head = None
+    if task and task.get("pr_number") is not None:
+        try:
+            head = (await _read_head(task["repo"], int(task["pr_number"]))).get("head_sha") or None
+        except Exception:
+            logger.warning("head lookup before merge failed", exc_info=True)
+    warning = merge_warning(json_loads((task or {}).get("verification_json")) or None, head)
+    if warning is None:
+        return True
+    key = (task_id, head or "")
+    if key in _merge_warned:
+        _merge_warned.discard(key)
+        return True
+    _merge_warned.add(key)
+    await interaction.response.send_message(warning, ephemeral=True)
+    return False
 
 
 async def _override_click(interaction: discord.Interaction, entity_id: str) -> None:

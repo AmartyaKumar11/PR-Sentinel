@@ -176,6 +176,7 @@ async def test_green_commit_that_leaves_the_caller_untested_does_not_resolve(mon
     assert task["status"] == "dispatched"
     v = json.loads(task["verification_json"])
     assert v["all_resolved"] is False
+    assert v["head_sha"] == "newsha"  # Merge uses this to tell whether the result is for the latest commit
     assert v["untested_recheck"]["still_untested"] == ["src.admin.dashboard"]
     assert "Still no test: src.admin.dashboard" in v["remaining_items"]
     assert "src.admin.dashboard" in tools.comment and "All issues addressed" not in tools.comment

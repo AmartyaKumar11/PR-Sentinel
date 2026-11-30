@@ -553,6 +553,7 @@ class AgentOrchestrator:
             questions=questions,
         )
         verification = assemble_verification(prev_missing, prev_scope, answers)
+        verification["head_sha"] = head_sha  # lets Merge tell whether this result is for the latest commit
 
         # Callers the review found untested are re-checked against the new head. Only when there were any.
         originally_untested, _unknown = untested_and_unknown((diagnosis or {}).get("blast_radius") or {})
