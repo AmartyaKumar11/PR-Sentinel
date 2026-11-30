@@ -1,0 +1,28 @@
+[Unit]
+Description=ngrok tunnel for PR Sentinel (harpist-parachute-ream.ngrok-free.dev -> nginx :8080)
+After=network-online.target nginx.service pr-sentinel.service
+Wants=network-online.target nginx.service pr-sentinel.service
+
+[Service]
+Type=simple
+User=pr-sentinel
+Group=pr-sentinel
+Environment=HOME=/var/lib/pr-sentinel
+# NGROK_AUTHTOKEN comes from this 0600 file, never from the command line. ngrok reads it from the environment.
+EnvironmentFile=-/etc/pr-sentinel/ngrok.env
+ExecStartPre=+/opt/pr-sentinel/deploy/aws/render-sentinel-env.sh
+ExecStart=/usr/local/bin/ngrok http --url=harpist-parachute-ream.ngrok-free.dev 8080 --log=stdout
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pr-sentinel-tunnel
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/pr-sentinel
+
+[Install]
+WantedBy=multi-user.target
