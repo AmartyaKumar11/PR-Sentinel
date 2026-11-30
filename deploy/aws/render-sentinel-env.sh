@@ -40,7 +40,8 @@ fi
 command -v aws >/dev/null || { echo "render-sentinel-env: aws CLI not found" >&2; exit 1; }
 
 umask 077
-install -d -m 0700 "$OUT_DIR"
+mkdir -p "$OUT_DIR"
+chmod 0700 "$OUT_DIR"
 tmp_main="$(mktemp "$OUT_DIR/.env.XXXXXX")"
 tmp_ngrok="$(mktemp "$OUT_DIR/.ngrok.env.XXXXXX")"
 trap 'rm -f "$tmp_main" "$tmp_ngrok"' EXIT
