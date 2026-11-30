@@ -85,7 +85,7 @@ def _summary(
     verdict: str,
 ) -> str:
     if verdict == "passed":
-        return "All checks passed. CI is green and the fix covers the missing requirements."
+        return "All checks passed. CI is green and the fix addresses the reported findings."
     if ci in ("failed", "pending"):
         return f"CI {ci}. Later checks were skipped."
     if alignment == "fail":

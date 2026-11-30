@@ -25,6 +25,7 @@ from app.services.jev_triage import (
 )
 from app.services.limits import review_slot
 from app.services.llm_client import LLMClient
+from app.services.untested_recheck import apply_untested_recheck, recheck_untested
 from app.services.sse_manager import sse_manager
 from app.services.task_manager import (
     create_task,
@@ -553,6 +554,19 @@ class AgentOrchestrator:
         )
         verification = assemble_verification(prev_missing, prev_scope, answers)
 
+        # Callers the review found untested are re-checked against the new head. Only when there were any.
+        originally_untested, _unknown = untested_and_unknown((diagnosis or {}).get("blast_radius") or {})
+        if originally_untested:
+            try:
+                graph = await tools.execute("build_dependency_graph", ref=head_sha, path_filter="src/")
+                coverage = await tools.execute("build_coverage", ref=head_sha)
+            except Exception:
+                logger.warning("untested re-check failed, treating coverage as unknown", exc_info=True)
+                graph, coverage = {}, {}
+            verification = apply_untested_recheck(
+                verification, recheck_untested(originally_untested, graph, coverage)
+            )
+
         if verification["all_resolved"]:
             await update_task_status(
                 db,
@@ -572,11 +586,11 @@ class AgentOrchestrator:
                 db, task_id, "dispatched", verification_json=json.dumps(verification)
             )
             n = len(verification["remaining_items"])
-            await tools.execute(
-                "post_pr_review",
-                pr_number=pr_number,
-                review_body=f"PR Sentinel: {n} issues remain.",
-            )
+            body = f"PR Sentinel: {n} issues remain."
+            still = (verification.get("untested_recheck") or {}).get("still_untested") or []
+            if still:
+                body += "\nStill no test for: " + ", ".join(still)
+            await tools.execute("post_pr_review", pr_number=pr_number, review_body=body)
         await self._emit_and_persist(
             task_id,
             {

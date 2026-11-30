@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from app.services.llm_client import LLMClient
 from app.services.repo_context import attach_context, with_context
 from app.services.retry_diagnostics import requirement_spec
+
+logger = logging.getLogger(__name__)
 
 PROMPT_CRAFT_SYSTEM = """You write fix instructions for a Cursor Cloud Agent working on a real codebase. The agent will read your instructions and generate code autonomously. Your prompt determines the quality of that code.
 
@@ -68,10 +71,14 @@ async def craft_prompt(
     deepseek: LLMClient | None = None,
     context_prompt: str = "",
 ) -> str:
-    severity = triage.get("severity", "MEDIUM")
-    if severity in ("TRIVIAL", "LOW"):
-        from app.services.findings import build_findings_prompt
+    from app.services.findings import build_findings_prompt, concrete_findings
 
+    severity = triage.get("severity", "MEDIUM")
+    # DeepSeek writes the prompt only when there is a requirement, scope creep or security finding to explain.
+    # Anything else (an untested caller, a failed check) is stated by the findings themselves, at any severity.
+    found = concrete_findings(diagnosis, triage)
+    needs_writing = any(f["kind"] in ("missing_requirement", "scope_creep", "security") for f in found)
+    if severity in ("TRIVIAL", "LOW") or (found and not needs_writing):
         return attach_context(build_findings_prompt(diagnosis, triage) or _simple_template(diagnosis, triage), context_prompt)
 
     deepseek = deepseek or LLMClient()
@@ -108,14 +115,19 @@ async def craft_prompt(
         "The agent will be launched on the repository with full codebase access.\n"
         "It should create a fix branch and open a pull request when done."
     )
-    text = await deepseek.chat(
-        with_context(PROMPT_CRAFT_SYSTEM, context_prompt),
-        [{"role": "user", "content": user_msg}],
-        thinking=False,
-    )
+    try:
+        text = await deepseek.chat(
+            with_context(PROMPT_CRAFT_SYSTEM, context_prompt),
+            [{"role": "user", "content": user_msg}],
+            thinking=False,
+        )
+    except Exception:
+        logger.warning("prompt craft failed, using the findings prompt", exc_info=True)
+        text = ""
     cleaned = (text or "").strip()
     if not cleaned:
-        raise RuntimeError("DeepSeek returned an empty composer prompt")
+        # The findings prompt, never the generic template, so the agent still gets the concrete findings.
+        return attach_context(build_findings_prompt(diagnosis, triage) or _simple_template(diagnosis, triage), context_prompt)
     if specs and "Test:" not in cleaned:
         cleaned = cleaned + "\n\n## Requirement specs\n" + specs
     return attach_context(cleaned, context_prompt)

@@ -63,10 +63,25 @@ def has_concrete_findings(diagnosis, triage=None) -> bool:
 _HEADINGS = {
     "missing_requirement": "Missing requirements (implement each one)",
     "scope_creep": "Scope creep (revert unless the issue requires it)",
-    "missing_test": "Impacted code with no test (add a test for each)",
+    "missing_test": "Impacted code with no test",
     "security": "Security findings (fix each one)",
     "failed_check": "Failed checks (make each pass)",
 }
+
+
+def _line(finding: dict) -> str:
+    where = f" (in `{finding['file']}`)" if finding["file"] else ""
+    if finding["kind"] == "missing_test":
+        return f"- Add tests for {finding['text']}{where}"
+    return f"- {finding['text']}{where}"
+
+
+def _changed_names(diag: dict) -> str:
+    """The changed functions, or the changed files when no function was identified."""
+    names = [str(i) for i in diag.get("changed_identifiers") or [] if str(i).strip()]
+    if not names:
+        names = [str(f) for f in diag.get("changed_files") or [] if str(f).strip()]
+    return ", ".join(names) or "the code changed in this PR"
 
 
 def build_findings_prompt(diagnosis, triage=None) -> str:
@@ -82,12 +97,9 @@ def build_findings_prompt(diagnosis, triage=None) -> str:
         if not group:
             continue
         lines.append(f"## {heading}")
-        for f in group:
-            where = f" (in `{f['file']}`)" if f["file"] else ""
-            lines.append(f"- {f['text']}{where}")
+        lines.extend(_line(f) for f in group)
         lines.append("")
-    lines += [
-        "Constraints: change nothing else, don't break existing tests, match code style.",
-        "Open a PR when done.",
-    ]
+    lines.append("Constraints: change nothing else, don't break existing tests, match code style.")
+    if all(f["kind"] == "missing_test" for f in found):
+        lines.append(f"Only add or edit test files. Do not change the implementation of {_changed_names(diag)}.")
     return "\n".join(lines)
