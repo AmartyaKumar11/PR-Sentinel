@@ -11,6 +11,7 @@ import discord
 from app.config import settings
 from app.database import get_db
 from app.services.blast_radius import impacted_callers, untested_and_unknown
+from app.services.findings import NO_FINDINGS_REFUSAL, has_concrete_findings
 from app.services.cursor_client import cursor, format_progress, launch_refusal, model_label
 from app.services.github_client import GitHubClient, is_merge_conflict
 from app.services.task_manager import (
@@ -241,6 +242,19 @@ async def _run_button(interaction: discord.Interaction, work, label: str = "", e
         return
     if not guarded and label != "View Details":
         await _disable_buttons(interaction)
+
+
+class DetailsOnlyView(discord.ui.View):
+    """A clean review: View Details and nothing else. No Approve Fix, no path to a fix."""
+
+    def __init__(self, task_id: str):
+        super().__init__(timeout=None)
+        self.task_id = task_id
+        _tag(self, task_id)
+
+    @discord.ui.button(label="View Details", style=discord.ButtonStyle.blurple, emoji="📋")
+    async def details(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await handle_component(interaction)
 
 
 class ApprovalView(discord.ui.View):
@@ -574,6 +588,8 @@ async def start_fix(task_id: str) -> tuple[dict | None, str | None]:
     task = await get_task(db, task_id)
     if not task:
         return None, "Task not found."
+    if not has_concrete_findings(task.get("diagnosis_json"), task.get("triage_json")):
+        return None, NO_FINDINGS_REFUSAL
     await accept_task(db, task_id)
     result = await cursor.launch_on_pull(
         task["repo"], int(task["pr_number"]), task.get("composer_prompt") or ""
@@ -817,6 +833,9 @@ async def _relaunch(interaction: discord.Interaction, task_id: str) -> None:
     task = await get_task(db, task_id)
     if not task:
         await interaction.followup.send("Task not found.", ephemeral=True)
+        return
+    if not has_concrete_findings(task.get("diagnosis_json"), task.get("triage_json")):
+        await interaction.followup.send(NO_FINDINGS_REFUSAL, ephemeral=True)
         return
     result = await cursor.launch_on_pull(
         task["repo"], int(task["pr_number"]), task.get("composer_prompt") or ""

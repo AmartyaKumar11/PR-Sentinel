@@ -17,6 +17,9 @@ from app.services.github_client import GitHubClient
 from app.services.task_manager import create_task
 
 
+DIAG = {"intent_alignment": {"missing": ["Reject 51 items"]}}
+
+
 class _Jev:
     """Says every fix is auto-approvable. Must never matter."""
 
@@ -63,11 +66,11 @@ async def _run(action: str, sha: str = "s1", task_id: str = "t1"):
     db = await get_db()
     existing = await (await db.execute("SELECT id FROM tasks WHERE id = ?", (task_id,))).fetchone()
     if not existing:
-        await create_task(db, task_id, "o/r", 7, sha, "LOW", action, {}, {}, "md", "prompt")
+        await create_task(db, task_id, "o/r", 7, sha, "LOW", action, DIAG, {}, "md", "prompt")
     orch = AgentOrchestrator()
     orch.jev = _Jev()
     triage = {"action": action, "severity": "LOW"}
-    await orch._notify_discord(task_id, "o", "r", 7, {}, triage, "prompt", sha)
+    await orch._notify_discord(task_id, "o", "r", 7, DIAG, triage, "prompt", sha)
     return orch
 
 
@@ -112,7 +115,7 @@ async def test_approve_fix_button_path_is_unchanged(env):
     from app.discord.views import start_fix
 
     db = await get_db()
-    await create_task(db, "t9", "o/r", 9, "s9", "LOW", "comment_only", {}, {}, "md", "the prompt")
+    await create_task(db, "t9", "o/r", 9, "s9", "LOW", "comment_only", DIAG, {}, "md", "the prompt")
     result, reason = await start_fix("t9")
     assert reason is None and result["agent_id"] == "a1"
     assert env.launches == [("o/r", 9)]

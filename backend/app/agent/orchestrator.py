@@ -14,6 +14,7 @@ from app.config import settings
 from app.database import get_db
 from app.services.diff_parser import extract_added_identifiers, extract_changed_identifiers, is_trivial_diff
 from app.services.blast_radius import impacted_callers, untested_and_unknown
+from app.services.findings import has_concrete_findings
 from app.services.jev_client import JevClient
 from app.services.jev_triage import (
     assemble_triage,
@@ -364,6 +365,21 @@ class AgentOrchestrator:
         answers = await self.jev.evaluate(state=state, questions=questions)
         triage = assemble_triage(diagnosis, answers)
 
+        # No concrete findings: nothing to fix, so no narrative (the LLM would invent a generic defect).
+        if not has_concrete_findings(diagnosis, triage):
+            triage["suggested_fix_approach"] = ""
+            triage["affected_files_priority"] = []
+            await self._emit_and_persist(
+                task_id,
+                {
+                    "step": 0,
+                    "phase": "triage",
+                    "type": "answer",
+                    "content": json.dumps({"severity": triage["severity"], "action": triage["action"]}),
+                },
+            )
+            return triage
+
         # Narrative via DeepSeek
         try:
             narrative = await self.deepseek.chat(
@@ -417,15 +433,18 @@ class AgentOrchestrator:
                 **triage["intent_alignment"],
             }
 
-        composer = generate_composer_prompt(diagnosis, triage)
-        try:
-            from app.services.prompt_crafter import craft_prompt
+        if has_concrete_findings(diagnosis, triage):
+            composer = generate_composer_prompt(diagnosis, triage)
+            try:
+                from app.services.prompt_crafter import craft_prompt
 
-            composer = await craft_prompt(
-                diagnosis, triage, deepseek=self.deepseek, context_prompt=context_block
-            )
-        except Exception:
-            logger.warning("prompt craft failed", exc_info=True)
+                composer = await craft_prompt(
+                    diagnosis, triage, deepseek=self.deepseek, context_prompt=context_block
+                )
+            except Exception:
+                logger.warning("prompt craft failed", exc_info=True)
+        else:
+            composer = ""  # nothing to fix: no fix prompt is stored or offered
         review_md = format_review_markdown(diagnosis, triage)
         db = await get_db()
         await create_task(
@@ -575,12 +594,15 @@ class AgentOrchestrator:
         except Exception:
             logger.warning("discord verify notify failed", exc_info=True)
 
-    async def _autopilot_fix(self, task_id, owner, repo, pr_number, head_sha, triage) -> bool:
+    async def _autopilot_fix(self, task_id, owner, repo, pr_number, head_sha, triage, diagnosis=None) -> bool:
         """AUTOPILOT_APPROVE_FIX: same path as the Approve Fix button, TreeFleet PRs only.
 
         Deterministic: no CURSOR_API_KEY and no Jev check involved. One launch per head SHA.
         """
         if not settings.AUTOPILOT_APPROVE_FIX or triage.get("action") == "skip":
+            return False
+        if not has_concrete_findings(diagnosis, triage):
+            logger.info("autopilot fix refused PR #%s: no concrete findings", pr_number)
             return False
         from app.services.github_client import GitHubClient
         from app.services.origin import is_treefleet_pr
@@ -639,7 +661,7 @@ class AgentOrchestrator:
         return True
 
     async def _notify_discord(self, task_id, owner, repo, pr_number, diagnosis, triage, composer, head_sha=""):
-        if await self._autopilot_fix(task_id, owner, repo, pr_number, head_sha, triage):
+        if await self._autopilot_fix(task_id, owner, repo, pr_number, head_sha, triage, diagnosis):
             return
         # No other path may launch a fix here. A fix starts only from _autopilot_fix (flag on, TreeFleet PR,
         # not skip) or when the owner presses Approve Fix. The old Jev "auto_approvable" launch is removed.

@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from app.database import get_db
+from app.services.findings import NO_FINDINGS_REFUSAL, has_concrete_findings
 from app.services.task_manager import get_task, get_tasks, update_task_status
 
 router = APIRouter()
@@ -38,6 +39,10 @@ async def patch_task(task_id: str, body: StatusUpdate):
     if body.status not in ("accepted", "in_progress", "dismissed"):
         raise HTTPException(400, f"Invalid status from extension: {body.status}")
     db = await get_db()
+    if body.status in ("accepted", "in_progress"):
+        task = await get_task(db, task_id)
+        if task and not has_concrete_findings(task.get("diagnosis_json"), task.get("triage_json")):
+            raise HTTPException(409, NO_FINDINGS_REFUSAL)
     try:
         ok = await update_task_status(db, task_id, body.status)
     except ValueError as e:

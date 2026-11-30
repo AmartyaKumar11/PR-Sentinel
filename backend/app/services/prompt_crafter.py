@@ -70,7 +70,9 @@ async def craft_prompt(
 ) -> str:
     severity = triage.get("severity", "MEDIUM")
     if severity in ("TRIVIAL", "LOW"):
-        return attach_context(_simple_template(diagnosis, triage), context_prompt)
+        from app.services.findings import build_findings_prompt
+
+        return attach_context(build_findings_prompt(diagnosis, triage) or _simple_template(diagnosis, triage), context_prompt)
 
     deepseek = deepseek or LLMClient()
     context = {

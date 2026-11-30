@@ -589,6 +589,10 @@ async def _agent_running(task: dict) -> bool:
 async def _launch(task: dict | None, params: dict, channel=None) -> str:
     if not task:
         return "No task to launch against."
+    from app.services.findings import NO_FINDINGS_REFUSAL, has_concrete_findings
+
+    if not has_concrete_findings(task.get("diagnosis_json"), task.get("triage_json")):
+        return NO_FINDINGS_REFUSAL
     if await _agent_running(task):
         return "Agent is already running — use /status to check progress."
     prompt = params.get("prompt") or task.get("composer_prompt") or task.get("suggested_fix") or ""

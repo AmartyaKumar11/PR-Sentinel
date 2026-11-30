@@ -190,7 +190,7 @@ async def test_one_verify_per_head_sha(runs, notices):
     from app.services.task_manager import create_task
 
     db = await get_db()
-    await create_task(db, "t1", "o/r", 7, "old", "HIGH", "dispatch", {}, {}, "md", "p")
+    await create_task(db, "t1", "o/r", 7, "old", "HIGH", "dispatch", {"intent_alignment": {"missing": ["Reject 51 items"]}}, {}, "md", "p")
     a = await send(payload(action="synchronize", sha="b" * 40), "v1")
     b = await send(payload(action="synchronize", sha="b" * 40), "v2")
     c = await send(payload(action="synchronize", sha="c" * 40), "v3")
@@ -418,7 +418,7 @@ async def test_approve_fix_one_launch_per_head_sha(monkeypatch, fix_env):
 
     monkeypatch.setattr(settings, "AUTOPILOT_APPROVE_FIX", True)
     orch = AgentOrchestrator()
-    triage = {"action": "dispatch"}
+    triage = {"action": "dispatch", "intent_alignment": {"missing": ["Reject 51 items"]}}
     assert await orch._autopilot_fix("t1", "o", "r", 7, "s1", triage)
     assert await orch._autopilot_fix("t1", "o", "r", 7, "s1", triage)
     assert fix_env == ["t1"]
@@ -430,7 +430,7 @@ async def test_approve_fix_off_skip_and_non_treefleet(monkeypatch, fix_env):
     from app.agent.orchestrator import AgentOrchestrator
 
     orch = AgentOrchestrator()
-    assert not await orch._autopilot_fix("t1", "o", "r", 7, "s1", {"action": "dispatch"})
+    assert not await orch._autopilot_fix("t1", "o", "r", 7, "s1", {"action": "dispatch", "intent_alignment": {"missing": ["Reject 51 items"]}})
     monkeypatch.setattr(settings, "AUTOPILOT_APPROVE_FIX", True)
     assert not await orch._autopilot_fix("t1", "o", "r", 7, "s1", {"action": "skip"})
 
@@ -438,7 +438,7 @@ async def test_approve_fix_off_skip_and_non_treefleet(monkeypatch, fix_env):
         return {"branch": "feature/x", "body": "", "head_sha": "x"}
 
     monkeypatch.setattr(GitHubClient, "get_pr_info", info)
-    assert not await orch._autopilot_fix("t1", "o", "r", 7, "s1", {"action": "dispatch"})
+    assert not await orch._autopilot_fix("t1", "o", "r", 7, "s1", {"action": "dispatch", "intent_alignment": {"missing": ["Reject 51 items"]}})
     assert fix_env == []
 
 
@@ -455,8 +455,8 @@ async def test_refused_launch_releases_the_claim(monkeypatch, fix_env):
 
     monkeypatch.setattr(views, "start_fix", refuse)
     orch = AgentOrchestrator()
-    assert not await orch._autopilot_fix("t1", "o", "r", 7, "s1", {"action": "dispatch"})
-    assert not await orch._autopilot_fix("t1", "o", "r", 7, "s1", {"action": "dispatch"})
+    assert not await orch._autopilot_fix("t1", "o", "r", 7, "s1", {"action": "dispatch", "intent_alignment": {"missing": ["Reject 51 items"]}})
+    assert not await orch._autopilot_fix("t1", "o", "r", 7, "s1", {"action": "dispatch", "intent_alignment": {"missing": ["Reject 51 items"]}})
     assert calls == ["t1", "t1"]
 
 
@@ -508,9 +508,9 @@ async def test_discord_not_ready_defers_fix_then_retry_launches_once(monkeypatch
 
     monkeypatch.setattr(settings, "AUTOPILOT_APPROVE_FIX", True)
     db = await get_db()
-    await create_task(db, "t1", "o/r", 7, "s1", "HIGH", "dispatch", {}, {}, "md", "p")
+    await create_task(db, "t1", "o/r", 7, "s1", "HIGH", "dispatch", {"intent_alignment": {"missing": ["Reject 51 items"]}}, {}, "md", "p")
     orch = AgentOrchestrator()
-    triage = {"action": "dispatch"}
+    triage = {"action": "dispatch", "intent_alignment": {"missing": ["Reject 51 items"]}}
 
     for not_ready in ({"channel": None, "ready": True}, {"channel": object(), "ready": False}):
         monkeypatch.setattr(bot, "channel", not_ready["channel"])

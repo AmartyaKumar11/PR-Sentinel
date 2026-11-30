@@ -5,6 +5,7 @@ import json
 import discord
 
 from app.services.blast_radius import impacted_callers
+from app.services.findings import has_concrete_findings
 
 SEVERITY_COLORS = {
     "TRIVIAL": 0x9CA3AF,
@@ -31,10 +32,11 @@ def build_task_embed(task: dict) -> discord.Embed:
     blast = diag.get("blast_radius") or {}
     jev = _load(task.get("jev_confidences"), {})
     icon = {"CRITICAL": "🔴", "HIGH": "🟠", "MEDIUM": "🟡"}.get(severity, "🟢")
+    clean = not has_concrete_findings(diag)
 
     embed = discord.Embed(
         title=f"{icon} PR #{task.get('pr_number')} — {severity}",
-        description=task.get("suggested_fix") or "Review needed.",
+        description=(task.get("suggested_fix") or "Review needed.") if clean is False else "No issues found.",
         color=SEVERITY_COLORS.get(severity, 0x9CA3AF),
     )
     missing = intent.get("missing") or []

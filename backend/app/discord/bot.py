@@ -5,7 +5,10 @@ import logging
 import discord
 from discord.ext import commands
 
+import json
+
 from app.config import settings
+from app.services.findings import has_concrete_findings
 from app.discord.commands import setup_commands
 from app.discord.embeds import (
     build_agent_result_embed,
@@ -18,12 +21,22 @@ from app.discord.embeds import (
 from app.discord.views import (
     AnalyzeView,
     ApprovalView,
+    DetailsOnlyView,
     FailedGateView,
     PartialGateView,
     ReviewView,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _json_dict(value) -> dict:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+    return value if isinstance(value, dict) else {}
 
 
 class SentinelBot(commands.Bot):
@@ -64,7 +77,10 @@ class SentinelBot(commands.Bot):
         if self.channel is None:
             return
         embed = build_task_embed(task)
-        view = ApprovalView(task_id=task["id"], repo=task["repo"], pr_number=task["pr_number"])
+        if has_concrete_findings(_json_dict(task.get("diagnosis_json"))):
+            view = ApprovalView(task_id=task["id"], repo=task["repo"], pr_number=task["pr_number"])
+        else:
+            view = DetailsOnlyView(task_id=task["id"])  # nothing to fix: View Details only
         await self.channel.send(embed=embed, view=view)
 
     async def _replace_progress(self, message, embed, view=None):
