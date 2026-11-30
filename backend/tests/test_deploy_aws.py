@@ -124,6 +124,7 @@ def test_render_writes_mapped_env_and_pins_autopilot(tmp_path):
     assert "CURSOR_API_KEY=value-for-CURSOR_API_KEY" in main
     assert "AUTOPILOT_ANALYZE=true" in main and "AUTOPILOT_APPROVE_FIX=false" in main
     assert "MAX_CONCURRENT_REVIEWS=2" in main
+    assert "PR_SENTINEL_BACKEND=cursor" in main  # the fix backend used for the successful Approve Fix on PR #168
     assert "SENTINEL_PUBLIC_URL=https://harpist-parachute-ream.ngrok-free.dev" in main
     assert not any(line.startswith(("ALLOW_INSECURE_DEV", "NGROK_AUTHTOKEN", "DISCORD_GUILD_ID")) for line in main)
     assert ngrok == ["NGROK_AUTHTOKEN=value-for-NGROK_AUTHTOKEN"]

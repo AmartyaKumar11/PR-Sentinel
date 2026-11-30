@@ -28,7 +28,7 @@ Files here: `bootstrap-sentinel.sh`, `render-sentinel-env.sh`, `pr-sentinel.serv
 
 Fixed by the renderer: `AUTOPILOT_ANALYZE=true`, `AUTOPILOT_APPROVE_FIX=false`, `MAX_CONCURRENT_REVIEWS=2`,
 `SENTINEL_PUBLIC_URL=https://harpist-parachute-ream.ngrok-free.dev`, `DATABASE_PATH=/var/lib/pr-sentinel/sentinel.db`,
-`LOG_LEVEL=info`. `ALLOW_INSECURE_DEV` is never written.
+`LOG_LEVEL=info`, `PR_SENTINEL_BACKEND=cursor`. `ALLOW_INSECURE_DEV` is never written.
 
 ## Steps, in order
 
