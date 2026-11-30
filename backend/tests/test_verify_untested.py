@@ -198,6 +198,25 @@ async def test_caller_now_covered_resolves(monkeypatch):
     assert "Passed" in build_verification_embed(sent[0]).title
 
 
+async def test_caller_removed_by_the_fix_is_partial_not_resolved(monkeypatch):
+    graph = {
+        "nodes": [n for n in GRAPH["nodes"] if n["id"] != "src.admin.dashboard"],
+        "edges": [e for e in GRAPH["edges"] if e["from"] != "src.admin.dashboard"],
+    }
+    tools, task, sent = await _verify(monkeypatch, _diagnosis(), graph, {"covered": COVERED, "complete": True})
+    assert task["status"] == "dispatched"
+    v = json.loads(task["verification_json"])
+    assert v["all_resolved"] is False
+    assert v["untested_recheck"]["removed"] == ["src.admin.dashboard"]
+    assert "Caller removed: src.admin.dashboard (review needed)" in v["remaining_items"]
+    assert not any("dashboard" in r for r in v["resolved_items"])
+    assert "Caller removed, review needed: src.admin.dashboard" in tools.comment
+    assert "All issues addressed" not in tools.comment
+    embed = build_verification_embed(sent[0])
+    assert "Partial" in embed.title
+    assert any("Caller removed: src.admin.dashboard (review needed)" in f.value for f in embed.fields)
+
+
 async def test_unknown_coverage_never_blocks(monkeypatch):
     for n, coverage in enumerate(
         [

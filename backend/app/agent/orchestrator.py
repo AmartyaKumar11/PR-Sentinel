@@ -587,9 +587,11 @@ class AgentOrchestrator:
             )
             n = len(verification["remaining_items"])
             body = f"PR Sentinel: {n} issues remain."
-            still = (verification.get("untested_recheck") or {}).get("still_untested") or []
-            if still:
-                body += "\nStill no test for: " + ", ".join(still)
+            recheck = verification.get("untested_recheck") or {}
+            if recheck.get("still_untested"):
+                body += "\nStill no test for: " + ", ".join(recheck["still_untested"])
+            if recheck.get("removed"):
+                body += "\nCaller removed, review needed: " + ", ".join(recheck["removed"])
             await tools.execute("post_pr_review", pr_number=pr_number, review_body=body)
         await self._emit_and_persist(
             task_id,

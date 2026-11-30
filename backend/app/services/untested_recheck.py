@@ -29,15 +29,18 @@ def recheck_untested(original: list[str], graph: dict | None, coverage: dict | N
 
 
 def apply_untested_recheck(verification: dict, recheck: dict) -> dict:
-    """Fold the recheck into the verification result. A caller still untested keeps it from resolving."""
+    """Fold the recheck into the verification result. A caller still untested, or removed, keeps it from resolving."""
     resolved = list(verification.get("resolved_items") or [])
     remaining = list(verification.get("remaining_items") or [])
     resolved += [f"Now has a test: {n}" for n in recheck["now_covered"]]
-    resolved += [f"No longer a caller: {n}" for n in recheck["removed"]]
+    # A caller that vanished is not a test: it may have been deleted to hide the finding, so a person looks.
+    remaining += [f"Caller removed: {n} (review needed)" for n in recheck["removed"]]
     remaining += [f"Still no test: {n}" for n in recheck["still_untested"]]
     return {
         **verification,
-        "all_resolved": bool(verification.get("all_resolved")) and not recheck["still_untested"],
+        "all_resolved": bool(verification.get("all_resolved"))
+        and not recheck["still_untested"]
+        and not recheck["removed"],
         "resolved_items": resolved,
         "remaining_items": remaining,
         "untested_recheck": recheck,
