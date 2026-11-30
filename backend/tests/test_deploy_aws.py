@@ -151,3 +151,43 @@ def test_put_secrets_script_never_echoes_values():
 
 def test_suite_runs_under_this_python():
     assert sys.version_info >= (3, 11)
+
+
+def test_scripts_are_tracked_executable():
+    """A checkout must keep the executable bit: the unit runs render-sentinel-env.sh directly (status=203/EXEC without it)."""
+    git = shutil.which("git")
+    if not git:
+        pytest.skip("git not available")
+    r = subprocess.run([git, "ls-files", "-s", "--", "deploy/aws"], cwd=DEPLOY.parents[1], capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        pytest.skip("not a git checkout")
+    modes = {line.split("\t")[1].rsplit("/", 1)[-1]: line.split()[0] for line in r.stdout.splitlines()}
+    scripts = {p.name for p in SCRIPTS}
+    assert "update-sentinel.sh" in scripts
+    assert {name: modes.get(name) for name in scripts} == {name: "100755" for name in scripts}
+
+
+def test_update_script_restarts_only_pr_sentinel():
+    text = (DEPLOY / "update-sentinel.sh").read_text(encoding="utf-8")
+    assert "nginx" not in text.lower() and "treefleet-ui" not in text and "tunnel" not in text.lower()
+    commands = [ln.strip() for ln in text.splitlines() if "systemctl" in ln and not ln.lstrip().startswith("#")]
+    assert commands, "the update script must restart pr-sentinel"
+    for ln in commands:
+        assert re.match(r"^(systemctl restart pr-sentinel$|systemctl is-active --quiet pr-sentinel\s*\|\|)", ln), ln
+    assert "systemctl restart pr-sentinel" in commands
+    assert "set -euo pipefail" in text
+
+
+def test_update_script_refuses_while_busy_unless_forced():
+    text = (DEPLOY / "update-sentinel.sh").read_text(encoding="utf-8")
+    assert "'accepted', 'in_progress'" in text  # the task states that block an update
+    assert "--force" in text and "exit 4" in text
+    assert text.index("busy check") < text.index("git -C \"$APP_DIR\" fetch")  # refused before anything changes
+    assert text.index("systemctl restart pr-sentinel") < text.index("verify-sentinel.sh\"")
+    assert "previous=$PREV new=$NEW" in text
+
+
+@needs_bash
+def test_update_script_rejects_an_unknown_option():
+    r = subprocess.run([BASH, (DEPLOY / "update-sentinel.sh").as_posix(), "--bogus"], capture_output=True, text=True)
+    assert r.returncode == 2 and "unknown option" in r.stderr
