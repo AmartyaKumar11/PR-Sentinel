@@ -1,0 +1,31 @@
+[Unit]
+Description=PR Sentinel (uvicorn, single worker)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pr-sentinel
+Group=pr-sentinel
+WorkingDirectory=/opt/pr-sentinel/backend
+Environment=HOME=/var/lib/pr-sentinel
+# The leading "-" lets the first start get past reading a file that does not exist yet. The ExecStartPre below
+# (run as root, "+") writes it from SSM, and a failure there stops the unit.
+EnvironmentFile=-/etc/pr-sentinel/env
+ExecStartPre=+/opt/pr-sentinel/deploy/aws/render-sentinel-env.sh
+# One worker only: the review semaphore and merge locks live in the process.
+ExecStart=/opt/pr-sentinel/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pr-sentinel
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/pr-sentinel
+
+[Install]
+WantedBy=multi-user.target
