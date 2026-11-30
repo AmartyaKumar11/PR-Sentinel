@@ -31,10 +31,13 @@ from app.services.task_manager import (
     create_task,
     get_task,
     save_trace_step,
+    store_verification,
     update_task_status,
 )
 
 logger = logging.getLogger(__name__)
+
+VERIFY_ERRORED_COMMENT = "PR Sentinel: Verification errored, review manually."
 
 
 def _truncate(s: str, max_chars: int = 6000) -> str:
@@ -98,7 +101,7 @@ class AgentOrchestrator:
                         task_id, owner, repo, pr_number, head_sha, summary=summary
                     )
             elif mode == "verify":
-                await self._run_jev_verify(task_id, owner, repo, pr_number, head_sha)
+                await self._run_verify_guarded(task_id, owner, repo, pr_number, head_sha)
         except Exception as e:
             await self._fail(task_id, e)
 
@@ -526,6 +529,51 @@ class AgentOrchestrator:
                 except Exception:
                     pass
 
+    async def _run_verify_guarded(self, task_id, owner, repo, pr_number, head_sha):
+        """A verify run never leaves the task in 'error' and never fails silently."""
+        try:
+            await self._run_jev_verify(task_id, owner, repo, pr_number, head_sha)
+        except Exception as exc:
+            await self._verify_errored(task_id, owner, repo, pr_number, head_sha, exc)
+
+    async def _verify_errored(self, task_id, owner, repo, pr_number, head_sha, exc):
+        logger.error(
+            "verify errored task=%s pr=%s head=%s: %s",
+            task_id, pr_number, (head_sha or "")[:7], type(exc).__name__, exc_info=exc,
+        )
+        db = await get_db()
+        try:
+            task = await get_task(db, task_id)
+            stored = (task or {}).get("verification_json")
+            stored = json.loads(stored) if isinstance(stored, str) and stored else {}
+            if stored.get("head_sha") == head_sha and not stored.get("errored"):
+                return  # the result for this head was already stored; a later step failed, not the verification
+            # The error class only: a message can carry a URL or a token.
+            verification = {
+                "errored": True,
+                "all_resolved": False,
+                "head_sha": head_sha,
+                "error": type(exc).__name__,
+                "resolved_items": [],
+                "remaining_items": [],
+            }
+            await store_verification(db, task_id, verification)
+        except Exception:
+            logger.error("could not store the errored verification task=%s", task_id, exc_info=True)
+            verification = {"errored": True, "all_resolved": False, "head_sha": head_sha, "remaining_items": []}
+        try:
+            tools = build_tool_registry(owner, repo)
+            await tools.execute("post_pr_review", pr_number=pr_number, review_body=VERIFY_ERRORED_COMMENT)
+        except Exception:
+            logger.warning("errored verification comment failed task=%s", task_id, exc_info=True)
+        try:
+            from app.discord.bot import bot
+
+            if bot.is_ready():
+                await bot.send_verification_result(task_id, verification)
+        except Exception:
+            logger.warning("discord errored-verification notify failed task=%s", task_id, exc_info=True)
+
     async def _run_jev_verify(self, task_id, owner, repo, pr_number, head_sha):
         db = await get_db()
         task = await get_task(db, task_id)
@@ -568,7 +616,11 @@ class AgentOrchestrator:
                 verification, recheck_untested(originally_untested, graph, coverage)
             )
 
+        # Valid moves only. Resolved is reachable from dispatched, accepted and in_progress, but not from pending.
+        # A result that is not resolved keeps the status the fix left (accepted cannot go back to dispatched).
         if verification["all_resolved"]:
+            if task["status"] == "pending":
+                await update_task_status(db, task_id, "dispatched")
             await update_task_status(
                 db,
                 task_id,
@@ -583,9 +635,10 @@ class AgentOrchestrator:
                 review_body="PR Sentinel: All issues addressed.",
             )
         else:
-            await update_task_status(
-                db, task_id, "dispatched", verification_json=json.dumps(verification)
-            )
+            if task["status"] == "pending":
+                await update_task_status(db, task_id, "dispatched", verification_json=json.dumps(verification))
+            else:
+                await store_verification(db, task_id, verification)
             n = len(verification["remaining_items"])
             body = f"PR Sentinel: {n} issues remain."
             recheck = verification.get("untested_recheck") or {}

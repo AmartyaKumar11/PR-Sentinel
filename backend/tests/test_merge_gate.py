@@ -198,3 +198,21 @@ def test_merge_warning_pure():
     assert "New problems were detected." in views.merge_warning(
         {"all_resolved": False, "remaining_items": [], "head_sha": HEAD1}, HEAD1
     )
+
+
+async def test_errored_verification_warns_then_merges(_env):
+    await _task("t8", {"errored": True, "all_resolved": False, "head_sha": HEAD1, "remaining_items": []})
+    first = _click("t8")
+    await views.handle_component(first)
+    assert first.response.sent == [
+        ("Verification errored for the latest commit. Click Merge again to merge anyway.", True)
+    ]
+    assert _env.merges == []
+    await views.handle_component(_click("t8"))
+    assert _env.merges == [("o", "r", 182)]
+
+
+def test_errored_result_of_an_older_commit_counts_as_not_finished():
+    errored = {"errored": True, "all_resolved": False, "head_sha": HEAD1}
+    assert views.merge_warning(errored, HEAD2) == UNFINISHED_MSG
+    assert "errored" in views.merge_warning(errored, HEAD1)

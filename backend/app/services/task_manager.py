@@ -124,6 +124,15 @@ async def accept_task(db, task_id: str) -> None:
     await update_task_status(db, task_id, "accepted")
 
 
+async def store_verification(db, task_id: str, verification: dict) -> bool:
+    """Save a verify result without touching the status. A task keeps the state its fix put it in."""
+    result = await db.execute(
+        "UPDATE tasks SET verification_json = ? WHERE id = ?", (json.dumps(verification), task_id)
+    )
+    await db.commit()
+    return result.rowcount > 0
+
+
 async def update_task_status(db, task_id: str, status: str, **extra_fields) -> bool:
     task = await get_task(db, task_id)
     if not task:

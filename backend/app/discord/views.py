@@ -574,9 +574,11 @@ def merge_warning(verification: dict | None, head_sha: str | None) -> str | None
     stale = bool(verification) and bool(head_sha) and verification.get("head_sha") not in (None, "", head_sha)
     if not verification or stale:
         return "Verification hasn't finished for the latest commit. Click Merge again to merge anyway."
+    if verification.get("errored"):
+        return "Verification errored for the latest commit. Click Merge again to merge anyway."
     if verification.get("all_resolved"):
         return None
-    items = [str(i) for i in verification.get("remaining_items") or []] or ["New problems were detected."]
+    items =[str(i) for i in verification.get("remaining_items") or []] or ["New problems were detected."]
     return (
         "Verification is Partial for the latest commit:\n"
         + "\n".join(f"• {i}" for i in items)

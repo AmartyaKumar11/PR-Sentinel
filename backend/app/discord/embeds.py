@@ -125,6 +125,12 @@ def build_agent_result_embed(result: dict) -> discord.Embed:
 
 
 def build_verification_embed(verification: dict) -> discord.Embed:
+    if verification.get("errored"):
+        return discord.Embed(
+            title="⚠️ Verification Errored",
+            description="Verification errored, review manually.",
+            color=0xEF4444,
+        )
     all_resolved = verification.get("all_resolved", False)
     embed = discord.Embed(
         title=f"{'✅' if all_resolved else '⚠️'} Verification {'Passed' if all_resolved else 'Partial'}",
